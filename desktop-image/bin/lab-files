@@ -1,0 +1,5 @@
+#!/bin/sh
+# File manager launcher: opens the durable workspace.
+dir="${DESKTOP_WORKSPACE:-/data/workspace}"
+[ -d "$dir" ] || dir="$HOME"
+exec pcmanfm --no-desktop "$dir"

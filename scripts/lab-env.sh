@@ -6,8 +6,10 @@ export KIND_CLUSTER_NAME="${KIND_CLUSTER_NAME:-kagent-vnc}"
 export KIND_KUBECONFIG="${KIND_KUBECONFIG:-$HOME/src/kagent-vnc-lab/kind-config}"
 export KUBE_CONTEXT="kind-${KIND_CLUSTER_NAME}"
 
-# The installer wants a model provider key. Sandboxes never call a model, so any
-# non-empty value works for this lab.
+# The installer wants a model provider key. Sandboxes never call a model, so a
+# placeholder is enough for the desktop itself. The desktop-operator agent
+# (scripts/07-agent.sh) needs a real one: export OPENAI_API_KEY before running.
+# Never write a real key into this file.
 export MODEL_PROVIDER="${MODEL_PROVIDER:-openAI}"
 export OPENAI_API_KEY="${OPENAI_API_KEY:-lab-placeholder}"
 

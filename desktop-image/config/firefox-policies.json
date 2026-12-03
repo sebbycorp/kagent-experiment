@@ -1,0 +1,29 @@
+{
+  "policies": {
+    "DisableAppUpdate": true,
+    "DisableTelemetry": true,
+    "DisableFirefoxStudies": true,
+    "DisablePocket": true,
+    "DontCheckDefaultBrowser": true,
+    "NoDefaultBookmarks": true,
+    "OverrideFirstRunPage": "",
+    "OverridePostUpdatePage": "",
+    "Homepage": {
+      "URL": "about:blank",
+      "StartPage": "homepage"
+    },
+    "NewTabPage": false,
+    "UserMessaging": {
+      "SkipOnboarding": true,
+      "WhatsNew": false,
+      "ExtensionRecommendations": false,
+      "FeatureRecommendations": false
+    },
+    "Certificates": {
+      "ImportEnterpriseRoots": true,
+      "Install": [
+        "/run/kagent/egress/trust-bundle.pem"
+      ]
+    }
+  }
+}

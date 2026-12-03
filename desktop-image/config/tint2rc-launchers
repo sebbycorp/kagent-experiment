@@ -1,0 +1,33 @@
+# The Files / Browser / Terminal launchers, centered on top of the bottom bar.
+# It shrinks to fit its icons, so the bar's window list and clock stay visible.
+
+# Background 1: same colour as the bar, so the two read as one
+rounded = 0
+border_width = 0
+background_color = #14171f 100
+border_color = #000000 0
+
+panel_items = L
+panel_shrink = 1
+panel_size = 100% 36
+panel_position = bottom center horizontal
+panel_layer = top
+panel_padding = 10 3 12
+panel_background_id = 1
+strut_policy = none
+mouse_effects = 1
+mouse_hover_icon_asb = 100 0 14
+mouse_pressed_icon_asb = 100 0 -14
+
+launcher_padding = 0 2 14
+launcher_icon_size = 26
+launcher_icon_theme = Adwaita
+launcher_tooltip = 1
+launcher_item_app = /usr/share/applications/lab-files.desktop
+launcher_item_app = /usr/share/applications/lab-browser.desktop
+launcher_item_app = /usr/share/applications/lab-terminal.desktop
+
+tooltip_show_timeout = 0.4
+tooltip_background_id = 1
+tooltip_font_color = #e5e9f0 100
+tooltip_font = DejaVu Sans 9

@@ -1,0 +1,2 @@
+! Leave the root window alone; start-desktop.sh paints the backdrop.
+background: none

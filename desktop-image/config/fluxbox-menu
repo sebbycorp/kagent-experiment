@@ -1,0 +1,5 @@
+[begin] (Sandbox)
+  [exec] (Terminal) {lab-terminal}
+  [exec] (Browser) {lab-browser}
+  [exec] (Files) {lab-files}
+[end]

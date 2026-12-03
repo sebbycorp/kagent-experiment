@@ -1,0 +1,3 @@
+#!/bin/sh
+# Browser launcher. Firefox keeps its own sandbox on; that works under gVisor.
+exec firefox-esr --no-remote "$@"

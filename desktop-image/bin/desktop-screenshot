@@ -1,0 +1,6 @@
+#!/bin/sh
+# Capture the desktop to a PNG and print its path. For an agent: run this, then
+# read the file back to see the screen.
+#   desktop-screenshot [PATH]     default: /data/workspace/screenshot.png
+out="${1:-/data/workspace/screenshot.png}"
+DISPLAY="${DISPLAY:-:1}" scrot -o "$out" && echo "$out"

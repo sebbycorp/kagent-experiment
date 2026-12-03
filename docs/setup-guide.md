@@ -61,7 +61,9 @@ What it does, using kagent's own Makefile:
 3. `make kagent-cli-deploy` — builds the CLI and runs `kagent install`, which
    installs the CRDs, the PodCertificate controller, a development PostgreSQL,
    Substrate (`ate-system` namespace) and kagent (`kagent` namespace).
-4. **Sets `config.sandboxes.guestImage`.** The chart ships it empty, and no
+4. **Raises sandbox memory to 2 GiB** (`config.sandboxes.memory`; the default 1 GiB
+   is tight for Firefox).
+5. **Sets `config.sandboxes.guestImage`.** The chart ships it empty, and no
    SandboxTemplate can be prepared without it. The script reads the digest of
    the guest image it just pushed and runs `helm upgrade --reuse-values`.
 
@@ -85,13 +87,25 @@ Then, in a second terminal, hold the port-forwards open:
 ```
 
 Builds [`desktop-image/Dockerfile`](../desktop-image/Dockerfile) (Debian
-bookworm-slim, pinned by digest, about 250 MB), pushes it, writes the resulting
+bookworm-slim, pinned by digest), pushes it, writes the resulting
 digest into [`manifests/sandboxtemplate-desktop.yaml`](../manifests/sandboxtemplate-desktop.yaml),
 applies the template and waits for `Ready`.
 
-The image contains Xvfb, x11vnc, websockify + noVNC, fluxbox, xterm, x11-apps,
-Python 3 with Tk, git and curl. `WITH_FIREFOX=1 ./scripts/03-desktop-image.sh`
-adds Firefox ESR.
+The image (about 380 MB) contains:
+
+| Purpose | Packages |
+| --- | --- |
+| Display and remote access | Xvfb, x11vnc, websockify + noVNC |
+| Window manager and bar | fluxbox, tint2 (two panels: window list + clock, and centered launchers), hsetroot for the dark blue backdrop |
+| The three desktop apps | xterm (**Terminal**), Firefox ESR (**Browser**), pcmanfm (**Files**) |
+| For agents | scrot and a `desktop-screenshot` helper, xdotool |
+| General | Python 3 with Tk, git, curl |
+
+The desktop starts empty. The three launchers sit in the middle of the bottom
+bar; open windows appear at its left and the date and time at its right. The
+same three are on the right-click menu of the desktop.
+
+![Empty desktop with the launcher bar](images/02-desktop-empty.png)
 
 Rules the image follows, because of how kagent runs it:
 
@@ -165,6 +179,18 @@ Open <http://localhost:18080/sandboxes>.
 
 ![Sandboxes list](images/01-sandboxes-page.png)
 
+## Phase 6: an agent on the desktop (optional)
+
+```bash
+export OPENAI_API_KEY=...        # a real key; keep it out of files
+./scripts/07-agent.sh
+```
+
+This writes the key into the `kagent-openai` Secret, applies
+[`manifests/agent-desktop-operator.yaml`](../manifests/agent-desktop-operator.yaml)
+and asks the agent what is on the screen. Open the same sandbox's desktop in the
+UI to watch it work. Details: [agent-access.md](agent-access.md).
+
 ## Iterating on kagent code
 
 ```bash
@@ -184,6 +210,8 @@ proxies `/api` (including the WebSocket) to the port-forwarded controller.
 | Probe says `502`/`503` | Nothing is listening on 6080 | Run `start-desktop.sh` in the sandbox |
 | Probe says `404` | Not your sandbox (different `--user-id`) | Use the creating identity |
 | `connection refused` on 18080/18083 right after a rollout | The port-forward was bound to the old pod | Restart `02-port-forward.sh` |
+| Firefox shows "Unable to connect" | The sandbox has no egress | Attach an `EgressPolicy` to the template (`spec.egressPolicyRefs`) |
+| The agent describes things that are not on screen | It runs on the `kagent` harness, which does not pass images to the model | Use `codex-default` or `claude-default` |
 | Desktop logs | | `kagent sandbox exec <id> -- sh -c 'tail /tmp/desktop/*.log'` |
 | Relay logs | | `kubectl -n kagent logs deploy/kagent-controller \| grep desktop` |
 

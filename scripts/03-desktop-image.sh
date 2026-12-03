@@ -8,7 +8,7 @@ tag="${DESKTOP_IMAGE_TAG:-v1}"
 manifest="$LAB_ROOT/manifests/sandboxtemplate-desktop.yaml"
 
 step "Build and push $DESKTOP_IMAGE_REPO:$tag"
-docker build -t "$DESKTOP_IMAGE_REPO:$tag" ${WITH_FIREFOX:+--build-arg WITH_FIREFOX=$WITH_FIREFOX} "$LAB_ROOT/desktop-image"
+docker build -t "$DESKTOP_IMAGE_REPO:$tag" "$LAB_ROOT/desktop-image"
 docker push "$DESKTOP_IMAGE_REPO:$tag"
 
 # Only a registry can give the digest Substrate requires.

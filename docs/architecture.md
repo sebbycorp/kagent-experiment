@@ -154,3 +154,10 @@ This follows the boundaries in kagent's `AGENTS.md`:
   does for process and file calls.
 - The **Substrate client package** owns how the router is dialed.
 - Nothing was added to the **store**, the **CRDs** or the **protobuf API**.
+
+## Agents
+
+An agent reaches the same desktop without VNC, through the sandbox process and
+file tools on kagent's MCP server: screenshots out, synthetic input in. It
+shares the X display with the person's VNC session. See
+[agent-access.md](agent-access.md).

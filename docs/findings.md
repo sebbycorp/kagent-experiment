@@ -21,6 +21,11 @@ on 2026-12-03.
 | 11 | The UI starts the desktop itself | Opened the desktop of a sandbox created seconds earlier in the UI, never exec'd into | Pass |
 | 12 | Keyboard input reaches the sandbox | Typed `echo ... > /data/workspace/from-browser.txt` in the browser, read the file back with `kagent sandbox exec` | Pass |
 | 13 | The session outlives the router's 60 s request timeout | Left the viewer open; still `Connected` and updating after about 110 s | Pass |
+| 15 | Files, Browser and Terminal launch from the bar | Clicked each launcher through the kagent UI in Chromium; screenshot shows all three windows | Pass |
+| 16 | Firefox runs under gVisor with its own sandbox enabled | Started `firefox-esr` with no `MOZ_DISABLE_*` flags; window rendered, no warning banner | Pass |
+| 17 | An agent can act on the desktop | `desktop-operator` opened a terminal and typed a command with xdotool; the file it wrote was read back with `kagent sandbox exec` | Pass |
+| 18 | An agent can see the desktop | Asked for the bar's clock text and window titles, which only the screenshot contains. Codex harness: all correct. `kagent` harness: invented | Pass on Codex only |
+| 19 | Agent and person share one sandbox | The agent found and used the sandbox created by the CLI user, and its windows appeared in the browser viewer | Pass |
 | 14 | Unit tests | `go test` for `sandboxdesktop`, `substrate`, `service/sandbox`, `api/...`; UI typecheck, lint, build, 1311 unit tests | Pass (see note) |
 
 Not verified:
@@ -30,7 +35,8 @@ Not verified:
 - **Any auth mode other than `insecure`.** The handler uses the same
   authenticator as `/mcp`, but trusted-proxy and OIDC were not exercised.
 - **amd64, and the microVM sandbox class.**
-- **Firefox in the image** (`WITH_FIREFOX=1` builds; it was not run in a sandbox).
+- **Loading a web page in Firefox.** The sandbox has no egress (`curl https://example.com` fails), so only the browser itself was verified.
+- **The Claude harness** as a desktop operator, and any long multi-step agent task.
 - **Mouse input** beyond clicking to focus the terminal.
 - **Multiple controller replicas, router restarts, actor moving between workers.**
 - **The Vite dev server proxying the WebSocket to a live controller.** `ws: true`
@@ -84,6 +90,16 @@ started first try as an unprivileged user. Two cosmetic things showed up:
 `ss` prints a netlink warning, and fluxbox opens an error dialog unless a
 wallpaper setter (`hsetroot`) is installed.
 
+### The default agent harness is blind to screenshots
+
+`read_sandbox_file` returns PNGs as MCP image content, and the tool description
+says "images you can see". With the `kagent` (Go ADK) harness that is not true
+for the model: `go/adk/pkg/mcp/images.go` strips tool images and attaches them
+to the A2A result for the chat UI, "so the model and session never see them".
+The agent then answered a question about the screen confidently and wrongly (it
+reported a clock reading and window titles that were not there). Switching the
+same agent to the `codex-default` harness made it read the screen correctly.
+
 ### The golden snapshot is not a problem for a desktop
 
 kagent snapshots the template with only its guest running, and the desktop is
@@ -121,5 +137,7 @@ and was not.
 | No clipboard sync, no audio, no file drag-and-drop | Not built | noVNC has clipboard events; files can use the existing upload API |
 | One relay hop per viewer through the controller | Simple and keeps the controller as broker | Fine for a few sessions; for many, relay from a gateway instead of the API server |
 | No session metrics, tracing or audit log | The handler deliberately skips the request span (sessions are long) | Log open/close with user, sandbox and byte counts |
-| No sandbox egress | kagent default. A browser in the desktop cannot reach the internet | Attach an `EgressPolicy` via `spec.egressPolicyRefs` |
+| No sandbox egress | kagent default. Firefox starts but cannot reach the internet (verified: `curl` fails). The image already tells Firefox to trust kagent's egress CA, but that path is untested | Attach an `EgressPolicy` via `spec.egressPolicyRefs` and test |
+| Agents on the `kagent` harness cannot see the screen | That harness withholds tool images from the model | Use Codex or Claude harnesses; or pass images to the model in the Go ADK; or add OCR to the image for a text-only view |
+| Agent input is blind coordinates | xdotool clicks pixels; nothing confirms a click landed except the next screenshot | A purpose-built computer-use tool set (screenshot, click, type, scroll) exposed over MCP |
 | Software rendering only | No GPU in the sandbox | Out of scope |

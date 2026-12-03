@@ -1,0 +1,4 @@
+#!/bin/sh
+# Terminal launcher: opens in the durable workspace.
+cd "${DESKTOP_WORKSPACE:-/data/workspace}" 2>/dev/null || cd "$HOME"
+exec xterm -geometry 100x28 -fa DejaVuSansMono -fs 11

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start the sandbox desktop: Xvfb on :1, fluxbox, x11vnc on 127.0.0.1:5900 and
+# Start the sandbox desktop: Xvfb on :1, fluxbox, a launcher bar, x11vnc on 127.0.0.1:5900 and
 # websockify on 0.0.0.0:6080. Safe to run again: it exits early if the desktop
 # is already up.
 #
@@ -43,7 +43,14 @@ spawn xvfb Xvfb "$DISPLAY" -screen 0 "$GEOMETRY" -nolisten tcp
 wait_for "Xvfb" "xdpyinfo -display $DISPLAY >/dev/null 2>&1"
 
 spawn fluxbox fluxbox
-spawn xterm xterm -geometry 100x30+40+40 -fa DejaVuSansMono -fs 11
+# Dark blue backdrop. Set after fluxbox, which paints the root window as it starts.
+sleep 0.5
+hsetroot -add '#0a1a3a' -add '#123a78' -gradient 315 >/dev/null 2>&1 || true
+
+# The bar at the bottom holds the Files, Browser and Terminal launchers. The
+# desktop starts empty; nothing is opened until someone asks for it.
+spawn tint2 tint2 -c /etc/xdg/tint2/tint2rc
+spawn tint2-launchers tint2 -c /etc/xdg/tint2/tint2rc-launchers
 
 # Lab settings: no password, loopback only. websockify is the only way in, and
 # the kagent controller is the only thing that can reach websockify.

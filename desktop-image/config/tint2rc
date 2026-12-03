@@ -1,0 +1,56 @@
+# The bottom bar: open windows on the left, date and time on the right.
+# The launchers in the middle are a second panel, tint2rc-launchers, drawn on
+# top of this one: tint2 cannot center one item between two others.
+#
+# Backgrounds come first: tint2 reads this file top to bottom, and an id used
+# before its background is defined silently falls back to "no background".
+
+# Background 1: the bar
+rounded = 0
+border_width = 0
+background_color = #14171f 100
+border_color = #000000 0
+
+# Background 2: a window button
+rounded = 5
+border_width = 0
+background_color = #262b38 100
+border_color = #000000 0
+
+# Background 3: the focused window button, and a hovered launcher
+rounded = 5
+border_width = 0
+background_color = #33507f 100
+border_color = #000000 0
+
+panel_items = TC
+panel_size = 100% 36
+panel_position = bottom center horizontal
+panel_layer = normal
+panel_padding = 8 3 8
+panel_background_id = 1
+strut_policy = follow_size
+wm_menu = 1
+
+taskbar_mode = single_desktop
+taskbar_padding = 0 0 6
+task_text = 1
+task_icon = 1
+task_centered = 0
+task_maximum_size = 170 30
+task_padding = 8 2 6
+task_font = DejaVu Sans 9
+task_font_color = #d8dee9 100
+task_active_font_color = #ffffff 100
+task_background_id = 2
+task_active_background_id = 3
+
+time1_format = %a %b %-d   %-I:%M %p
+time1_font = DejaVu Sans 9
+clock_font_color = #e5e9f0 100
+clock_padding = 10 0
+
+tooltip_show_timeout = 0.4
+tooltip_background_id = 2
+tooltip_font_color = #e5e9f0 100
+tooltip_font = DejaVu Sans 9

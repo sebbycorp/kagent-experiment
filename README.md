@@ -4,7 +4,12 @@ A working lab that adds a browser-accessible desktop to kagent **standalone
 sandboxes**: create a sandbox in the kagent UI, click **Open desktop**, and use
 a GUI running inside the sandbox through noVNC.
 
-![The kagent UI showing a sandbox desktop with xterm, xeyes and xclock](docs/images/02-desktop-connected.png)
+![The kagent UI showing a sandbox desktop with a terminal, a file manager and Firefox open](docs/images/03-desktop-apps.png)
+
+The desktop has three things on its bottom bar: **Files**, **Browser** (Firefox)
+and **Terminal**. An **agent can use the same desktop**: it sees it through
+screenshots and drives it with synthetic mouse and keyboard input, while a
+person watches in the browser. See [Agents on the desktop](docs/agent-access.md).
 
 **Status: works end to end on Kind, lab quality.** Verified on 2026-12-03
 against kagent `main` at `a34958f3` (v1.0.0-rc3-97) and Substrate
@@ -36,12 +41,13 @@ Details and the reasoning behind each choice: [docs/architecture.md](docs/archit
 | --- | --- |
 | [`docs/architecture.md`](docs/architecture.md) | The data path, sequence diagram, and design decisions |
 | [`docs/setup-guide.md`](docs/setup-guide.md) | Recreate the lab from nothing, step by step |
+| [`docs/agent-access.md`](docs/agent-access.md) | How an agent sees and drives the desktop, and which harness can |
 | [`docs/findings.md`](docs/findings.md) | What was verified, what was learned, known limitations |
 | [`docs/kagent-changes.md`](docs/kagent-changes.md) | PR-style description of the controller and UI changes |
 | [`docs/upstreaming.md`](docs/upstreaming.md) | What it would take to land this in kagent |
 | [`patches/`](patches) | The kagent changes as patches against `a34958f3` |
 | [`desktop-image/`](desktop-image) | Dockerfile and start script for the desktop tools image |
-| [`manifests/`](manifests) | The desktop `SandboxTemplate` |
+| [`manifests/`](manifests) | The desktop `SandboxTemplate` and the `desktop-operator` agent |
 | [`scripts/`](scripts) | Numbered scripts for each phase, and a raw WebSocket probe |
 
 ## Quick start
@@ -70,6 +76,10 @@ cd /path/to/kagent-experiment
 # 5. Prove the relay without a browser, then use the UI
 ./scripts/05-probe.sh
 open http://localhost:18080/sandboxes      # click "Open desktop"
+
+# 6. Optional: an agent that operates the desktop (needs a real model key)
+export OPENAI_API_KEY=...                  # never commit it
+./scripts/07-agent.sh
 ```
 
 ## Known limitations (short version)
@@ -82,6 +92,10 @@ open http://localhost:18080/sandboxes      # click "Open desktop"
   set headers on one). Cookie/proxy auth works.
 - **The CONNECT port (8444) is derived from the router URL**, not configured.
 - **Fixed 1280x800 screen**, scaled in the browser; no clipboard or audio.
+- **The browser has no internet.** Sandboxes have no egress by default; Firefox
+  runs but only reaches what an `EgressPolicy` allows.
+- **An agent on the default `kagent` harness cannot see screenshots** and will
+  invent what is on screen. Use the Codex or Claude harness.
 
 The full list, with what each one would take to fix, is in
 [docs/findings.md](docs/findings.md#known-limitations).

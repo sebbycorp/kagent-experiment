@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Icon=system-file-manager
+Exec=lab-files
+Terminal=false

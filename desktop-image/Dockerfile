@@ -8,8 +8,6 @@
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 ARG DEBIAN_FRONTEND=noninteractive
-# Set to 1 for a browser inside the desktop (adds roughly 250 MB).
-ARG WITH_FIREFOX=0
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -17,12 +15,17 @@ RUN apt-get update \
         xvfb x11vnc \
         # WebSocket-to-TCP bridge, plus noVNC's static client for standalone use
         websockify novnc \
-        # Window manager and a few things to look at. hsetroot is the wallpaper
-        # setter fluxbox looks for; without one it opens an error dialog at start.
-        fluxbox hsetroot xterm x11-apps x11-utils xauth fonts-dejavu-core \
+        # Window manager. hsetroot is the wallpaper setter fluxbox looks for;
+        # without one it opens an error dialog at start.
+        fluxbox hsetroot x11-apps x11-utils xauth fonts-dejavu-core \
+        # The three things on the desktop: terminal, browser, file manager
+        xterm firefox-esr pcmanfm \
+        # Panel with one-click launchers for them, and the icons it shows
+        tint2 adwaita-icon-theme \
+        # For an agent driving the desktop: screenshots and synthetic input
+        scrot xdotool \
         # General tools for work inside the sandbox
         python3 python3-tk bash ca-certificates curl git procps iproute2 \
-    && if [ "$WITH_FIREFOX" = "1" ]; then apt-get install -y --no-install-recommends firefox-esr; fi \
     && rm -rf /var/lib/apt/lists/*
 
 # Same UID as the kagent guest image, which is what the durable /data volume
@@ -32,7 +35,15 @@ RUN groupadd --gid 65532 nonroot \
     && mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
 
 COPY start-desktop.sh /usr/local/bin/start-desktop.sh
-RUN chmod 0755 /usr/local/bin/start-desktop.sh
+COPY config/tint2rc config/tint2rc-launchers /etc/xdg/tint2/
+COPY config/fluxbox-init /home/nonroot/.fluxbox/init
+COPY config/fluxbox-menu /home/nonroot/.fluxbox/menu
+COPY config/fluxbox-overlay /home/nonroot/.fluxbox/overlay
+COPY config/applications/ /usr/share/applications/
+COPY config/firefox-policies.json /usr/lib/firefox-esr/distribution/policies.json
+COPY bin/ /usr/local/bin/
+RUN chmod 0755 /usr/local/bin/start-desktop.sh /usr/local/bin/lab-* /usr/local/bin/desktop-screenshot \
+    && chown -R 65532:65532 /home/nonroot
 
 ENV HOME=/home/nonroot \
     DISPLAY=:1 \

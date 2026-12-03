@@ -1,0 +1,4 @@
+session.screen0.toolbar.visible: false
+session.screen0.workspaces: 1
+session.menuFile: ~/.fluxbox/menu
+session.styleFile: /usr/share/fluxbox/styles/Meta
