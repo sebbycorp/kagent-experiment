@@ -6,7 +6,12 @@
 #
 # The marker is a file in /tmp, so it resets to "agent" when the sandbox is
 # resumed. The xdotool wrapper beside this script is what enforces it.
-marker="${DESKTOP_STATE_DIR:-/tmp/desktop}/human-control"
+#
+# A convention, not a security boundary: everything in the sandbox runs as one
+# user, so the agent could run this script too. It is told not to.
+# A fixed path: the caller's environment must not be able to point the lock
+# somewhere the wrapper does not look.
+marker=/tmp/desktop/human-control
 case "${1:-status}" in
   human) mkdir -p "$(dirname "$marker")" && date -u +%Y-%m-%dT%H:%M:%SZ > "$marker" && echo human ;;
   agent) rm -f "$marker" && echo agent ;;
