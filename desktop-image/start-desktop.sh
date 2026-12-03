@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Start the sandbox desktop: Xvfb on :1, fluxbox, x11vnc on 127.0.0.1:5900 and
+# websockify on 0.0.0.0:6080. Safe to run again: it exits early if the desktop
+# is already up.
+#
+# Everything is detached and logs to files, so the `kagent sandbox exec` that
+# runs this returns as soon as the ports are listening.
+set -euo pipefail
+
+export DISPLAY="${DISPLAY:-:1}"
+GEOMETRY="${DESKTOP_GEOMETRY:-1280x800x24}"
+VNC_PORT=5900
+WEB_PORT=6080
+STATE_DIR="${DESKTOP_STATE_DIR:-/tmp/desktop}"
+mkdir -p "$STATE_DIR"
+
+listening() { ss -ltnH "sport = :$1" 2>/dev/null | grep -q .; }
+
+if listening "$WEB_PORT" && listening "$VNC_PORT"; then
+  echo "desktop already running (vnc :$VNC_PORT, websocket :$WEB_PORT)"
+  exit 0
+fi
+
+# Detach from the caller's session and stdio so the processes outlive this script.
+spawn() {
+  local name="$1"; shift
+  setsid nohup "$@" >"$STATE_DIR/$name.log" 2>&1 </dev/null &
+  echo $! >"$STATE_DIR/$name.pid"
+}
+
+wait_for() {
+  local what="$1" check="$2"
+  for _ in $(seq 1 100); do
+    if eval "$check"; then return 0; fi
+    sleep 0.1
+  done
+  echo "timed out waiting for $what; see $STATE_DIR/*.log" >&2
+  exit 1
+}
+
+rm -f "/tmp/.X${DISPLAY#:}-lock"
+spawn xvfb Xvfb "$DISPLAY" -screen 0 "$GEOMETRY" -nolisten tcp
+wait_for "Xvfb" "xdpyinfo -display $DISPLAY >/dev/null 2>&1"
+
+spawn fluxbox fluxbox
+spawn xterm xterm -geometry 100x30+40+40 -fa DejaVuSansMono -fs 11
+
+# Lab settings: no password, loopback only. websockify is the only way in, and
+# the kagent controller is the only thing that can reach websockify.
+spawn x11vnc x11vnc -display "$DISPLAY" -rfbport "$VNC_PORT" -localhost -forever -shared -nopw -quiet
+wait_for "x11vnc" "listening $VNC_PORT"
+
+spawn websockify websockify --web /usr/share/novnc "0.0.0.0:$WEB_PORT" "127.0.0.1:$VNC_PORT"
+wait_for "websockify" "listening $WEB_PORT"
+
+echo "desktop started (display $DISPLAY, vnc :$VNC_PORT, websocket :$WEB_PORT)"

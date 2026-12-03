@@ -1,0 +1,2829 @@
+diff --git a/go/api/v1alpha3/sandboxtemplate_types.go b/go/api/v1alpha3/sandboxtemplate_types.go
+index 0b563f70..0ded5d3d 100644
+--- a/go/api/v1alpha3/sandboxtemplate_types.go
++++ b/go/api/v1alpha3/sandboxtemplate_types.go
+@@ -11,6 +11,12 @@ import (
+ 
+ const SandboxTemplateKind = "SandboxTemplate"
+ 
++// SandboxTemplateDesktopAnnotation marks a template whose tools image can run
++// a desktop that serves VNC over WebSocket on the sandbox desktop port. Clients
++// offer the desktop only for templates with the value "true". It grants no
++// access: the sandbox service authorizes every desktop connection.
++const SandboxTemplateDesktopAnnotation = "kagent.dev/desktop"
++
+ // SandboxTemplateWorkload identifies available software without selecting an agent
+ // or guest entrypoint. The consumer owns startup.
+ type SandboxTemplateWorkload struct {
+diff --git a/go/core/internal/sandboxdesktop/handler.go b/go/core/internal/sandboxdesktop/handler.go
+new file mode 100644
+index 00000000..9d1c86ab
+--- /dev/null
++++ b/go/core/internal/sandboxdesktop/handler.go
+@@ -0,0 +1,143 @@
++// Package sandboxdesktop relays a browser's VNC WebSocket to the desktop
++// running inside a standalone sandbox.
++package sandboxdesktop
++
++import (
++	"context"
++	"net"
++	"net/http"
++	"net/http/httputil"
++	"net/url"
++	"strings"
++
++	"github.com/kagent-dev/kagent/go/core/internal/service/serviceerrors"
++	"github.com/kagent-dev/kagent/go/core/pkg/auth"
++	"github.com/kagent-dev/kagent/go/pkg/logging"
++)
++
++// Route is the pattern to register the handler under. The /api prefix is the
++// one the UI's nginx already forwards with WebSocket upgrade headers.
++const Route = "GET /api/sandboxes/{id}/vnc"
++
++// guestPath is where websockify accepts the VNC WebSocket in the sandbox.
++const guestPath = "/websockify"
++
++// Dialer authorizes the caller for one sandbox and connects to its desktop.
++type Dialer interface {
++	DialDesktop(ctx context.Context, sandboxID string) (net.Conn, error)
++}
++
++// forwardedHeaders are the only request headers the sandbox receives. The
++// workload is untrusted, so the caller's credentials and cookies stop here.
++var forwardedHeaders = []string{
++	"Connection",
++	"Upgrade",
++	"Sec-WebSocket-Key",
++	"Sec-WebSocket-Version",
++	"Sec-WebSocket-Protocol",
++	"Sec-WebSocket-Extensions",
++}
++
++// NewHandler serves one desktop session per WebSocket. It is not wrapped in a
++// request span: a session lasts as long as the sandbox does.
++func NewHandler(sandboxes Dialer, authenticator auth.AuthProvider) http.Handler {
++	return auth.AuthnMiddleware(authenticator)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		if !isWebSocketUpgrade(r) {
++			w.Header().Set("Upgrade", "websocket")
++			http.Error(w, "The sandbox desktop is a WebSocket endpoint", http.StatusUpgradeRequired)
++			return
++		}
++		// Browsers attach ambient credentials to cross-site WebSockets, and
++		// the same-origin policy does not apply to them.
++		if !sameOrigin(r) {
++			http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
++			return
++		}
++		conn, err := sandboxes.DialDesktop(r.Context(), r.PathValue("id"))
++		if err != nil {
++			logging.FromContext(r.Context()).WarnContext(r.Context(), "sandbox desktop is unreachable", "sandbox_id", r.PathValue("id"), "error", err)
++			http.Error(w, serviceerrors.MessageOf(err), statusOf(err))
++			return
++		}
++		defer conn.Close()
++		relay(conn).ServeHTTP(w, r)
++	}))
++}
++
++// relay proxies exactly one request over conn, then the upgraded byte stream.
++func relay(conn net.Conn) *httputil.ReverseProxy {
++	return &httputil.ReverseProxy{
++		Rewrite: func(request *httputil.ProxyRequest) {
++			request.Out.URL = &url.URL{Scheme: "http", Host: "sandbox-desktop", Path: guestPath}
++			request.Out.Host = request.Out.URL.Host
++			header := http.Header{}
++			for _, name := range forwardedHeaders {
++				if values := request.Out.Header.Values(name); len(values) > 0 {
++					header[http.CanonicalHeaderKey(name)] = values
++				}
++			}
++			request.Out.Header = header
++		},
++		Transport: &http.Transport{
++			DialContext:       func(context.Context, string, string) (net.Conn, error) { return conn, nil },
++			DisableKeepAlives: true,
++		},
++		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
++			logging.FromContext(r.Context()).WarnContext(r.Context(), "sandbox desktop relay failed", "error", err)
++			http.Error(w, "The sandbox desktop did not answer; start it in the sandbox first", http.StatusBadGateway)
++		},
++	}
++}
++
++func isWebSocketUpgrade(r *http.Request) bool {
++	return headerHasToken(r.Header, "Connection", "upgrade") && headerHasToken(r.Header, "Upgrade", "websocket")
++}
++
++func headerHasToken(header http.Header, name, token string) bool {
++	for _, value := range header.Values(name) {
++		for part := range strings.SplitSeq(value, ",") {
++			if strings.EqualFold(strings.TrimSpace(part), token) {
++				return true
++			}
++		}
++	}
++	return false
++}
++
++// sameOrigin accepts a request with no Origin, which is not a browser, and one
++// whose Origin names the host the request was sent to. Ports are not compared:
++// the UI's nginx forwards the host without one.
++func sameOrigin(r *http.Request) bool {
++	origin := r.Header.Get("Origin")
++	if origin == "" {
++		return true
++	}
++	parsed, err := url.Parse(origin)
++	if err != nil || parsed.Hostname() == "" {
++		return false
++	}
++	host := r.Host
++	if name, _, err := net.SplitHostPort(host); err == nil {
++		host = name
++	}
++	return strings.EqualFold(parsed.Hostname(), strings.Trim(host, "[]"))
++}
++
++func statusOf(err error) int {
++	switch serviceerrors.CodeOf(err) {
++	case serviceerrors.CodeInvalidArgument:
++		return http.StatusBadRequest
++	case serviceerrors.CodeUnauthenticated:
++		return http.StatusUnauthorized
++	case serviceerrors.CodePermissionDenied:
++		return http.StatusForbidden
++	case serviceerrors.CodeNotFound:
++		return http.StatusNotFound
++	case serviceerrors.CodeFailedPrecondition, serviceerrors.CodeAborted:
++		return http.StatusConflict
++	case serviceerrors.CodeUnavailable:
++		return http.StatusBadGateway
++	default:
++		return http.StatusInternalServerError
++	}
++}
+diff --git a/go/core/internal/sandboxdesktop/handler_test.go b/go/core/internal/sandboxdesktop/handler_test.go
+new file mode 100644
+index 00000000..aa138aae
+--- /dev/null
++++ b/go/core/internal/sandboxdesktop/handler_test.go
+@@ -0,0 +1,180 @@
++package sandboxdesktop
++
++import (
++	"bufio"
++	"context"
++	"io"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"net/url"
++	"testing"
++
++	authimpl "github.com/kagent-dev/kagent/go/core/internal/httpserver/auth"
++	"github.com/kagent-dev/kagent/go/core/internal/service/serviceerrors"
++)
++
++func TestDesktopRelay(t *testing.T) {
++	t.Run("Given a sandbox desktop, when a client opens the VNC WebSocket with credentials, assert that bytes relay both ways and the credentials stay out of the sandbox", func(t *testing.T) {
++		fixture := newFixture(t)
++		conn, reader, response := fixture.upgrade(t, http.Header{
++			"Authorization": {"Bearer caller-token"},
++			"Cookie":        {"session=caller"},
++		})
++		defer conn.Close()
++
++		if response.StatusCode != http.StatusSwitchingProtocols {
++			t.Fatalf("status = %d, want 101", response.StatusCode)
++		}
++		if _, err := conn.Write([]byte("RFB 003.008\n")); err != nil {
++			t.Fatal(err)
++		}
++		echoed := make([]byte, 12)
++		if _, err := io.ReadFull(reader, echoed); err != nil {
++			t.Fatal(err)
++		}
++		if string(echoed) != "RFB 003.008\n" {
++			t.Fatalf("echoed %q", echoed)
++		}
++		seen := <-fixture.desktopRequests
++		if seen.URL.Path != "/websockify" {
++			t.Errorf("desktop path = %q, want /websockify", seen.URL.Path)
++		}
++		if seen.Header.Get("Authorization") != "" || seen.Header.Get("Cookie") != "" {
++			t.Errorf("caller credentials reached the sandbox: %v", seen.Header)
++		}
++		if seen.Header.Get("Sec-WebSocket-Protocol") != "binary" {
++			t.Errorf("subprotocol = %q, want binary", seen.Header.Get("Sec-WebSocket-Protocol"))
++		}
++		if fixture.dialer.sandboxID != "0198c2a0-0000-7000-8000-000000000001" {
++			t.Errorf("dialed sandbox %q", fixture.dialer.sandboxID)
++		}
++	})
++
++	t.Run("Given a sandbox desktop, when a client sends a plain GET, assert that it is told to upgrade and the sandbox is not dialed", func(t *testing.T) {
++		fixture := newFixture(t)
++		response, err := http.Get(fixture.url)
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer response.Body.Close()
++		if response.StatusCode != http.StatusUpgradeRequired {
++			t.Fatalf("status = %d, want 426", response.StatusCode)
++		}
++		if fixture.dialer.calls != 0 {
++			t.Fatalf("sandbox was dialed %d times", fixture.dialer.calls)
++		}
++	})
++
++	t.Run("Given a sandbox desktop, when a page on another site opens the WebSocket, assert that it is forbidden and the sandbox is not dialed", func(t *testing.T) {
++		fixture := newFixture(t)
++		conn, _, response := fixture.upgrade(t, http.Header{"Origin": {"https://attacker.example"}})
++		defer conn.Close()
++		if response.StatusCode != http.StatusForbidden {
++			t.Fatalf("status = %d, want 403", response.StatusCode)
++		}
++		if fixture.dialer.calls != 0 {
++			t.Fatalf("sandbox was dialed %d times", fixture.dialer.calls)
++		}
++	})
++
++	t.Run("Given a sandbox the caller may not use, when the caller opens the VNC WebSocket, assert that the service's denial is returned", func(t *testing.T) {
++		fixture := newFixture(t)
++		fixture.dialer.err = serviceerrors.NewPermissionDenied("Sandbox access denied", nil)
++		conn, _, response := fixture.upgrade(t, nil)
++		defer conn.Close()
++		if response.StatusCode != http.StatusForbidden {
++			t.Fatalf("status = %d, want 403", response.StatusCode)
++		}
++	})
++}
++
++type fakeDialer struct {
++	desktop   string
++	err       error
++	calls     int
++	sandboxID string
++}
++
++func (d *fakeDialer) DialDesktop(ctx context.Context, sandboxID string) (net.Conn, error) {
++	d.calls++
++	d.sandboxID = sandboxID
++	if d.err != nil {
++		return nil, d.err
++	}
++	return (&net.Dialer{}).DialContext(ctx, "tcp", d.desktop)
++}
++
++type fixture struct {
++	url             string
++	dialer          *fakeDialer
++	desktopRequests chan *http.Request
++}
++
++// newFixture serves the relay in front of a desktop that accepts any upgrade
++// and echoes the bytes that follow.
++func newFixture(t *testing.T) *fixture {
++	t.Helper()
++	requests := make(chan *http.Request, 1)
++	desktop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		requests <- r
++		conn, buffered, err := http.NewResponseController(w).Hijack()
++		if err != nil {
++			t.Error(err)
++			return
++		}
++		defer conn.Close()
++		_, _ = buffered.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
++		_ = buffered.Flush()
++		_, _ = io.Copy(conn, buffered)
++	}))
++	t.Cleanup(desktop.Close)
++
++	dialer := &fakeDialer{desktop: desktop.Listener.Addr().String()}
++	mux := http.NewServeMux()
++	mux.Handle(Route, NewHandler(dialer, &authimpl.InsecureAuthenticator{}))
++	relay := httptest.NewServer(mux)
++	t.Cleanup(relay.Close)
++	return &fixture{
++		url:             relay.URL + "/api/sandboxes/0198c2a0-0000-7000-8000-000000000001/vnc",
++		dialer:          dialer,
++		desktopRequests: requests,
++	}
++}
++
++// upgrade sends a WebSocket handshake by hand, so the test reads the raw
++// stream that follows it.
++func (f *fixture) upgrade(t *testing.T, extra http.Header) (net.Conn, *bufio.Reader, *http.Response) {
++	t.Helper()
++	target, err := url.Parse(f.url)
++	if err != nil {
++		t.Fatal(err)
++	}
++	conn, err := net.Dial("tcp", target.Host)
++	if err != nil {
++		t.Fatal(err)
++	}
++	request, err := http.NewRequest(http.MethodGet, f.url, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	request.Header = http.Header{
++		"Connection":             {"Upgrade"},
++		"Upgrade":                {"websocket"},
++		"Sec-WebSocket-Version":  {"13"},
++		"Sec-WebSocket-Key":      {"dGhlIHNhbXBsZSBub25jZQ=="},
++		"Sec-WebSocket-Protocol": {"binary"},
++	}
++	for name, values := range extra {
++		request.Header[name] = values
++	}
++	if err := request.Write(conn); err != nil {
++		t.Fatal(err)
++	}
++	reader := bufio.NewReader(conn)
++	response, err := http.ReadResponse(reader, request)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return conn, reader, response
++}
+diff --git a/go/core/internal/service/sandbox/desktop.go b/go/core/internal/service/sandbox/desktop.go
+new file mode 100644
+index 00000000..b2b13a85
+--- /dev/null
++++ b/go/core/internal/service/sandbox/desktop.go
+@@ -0,0 +1,46 @@
++package sandbox
++
++import (
++	"context"
++	"net"
++	"time"
++
++	"github.com/kagent-dev/kagent/go/core/internal/service/serviceerrors"
++	"github.com/kagent-dev/kagent/go/core/internal/substrate"
++	"github.com/kagent-dev/kagent/go/core/pkg/auth"
++)
++
++// DesktopPort is where a desktop-capable tools image serves its VNC WebSocket
++// endpoint. The port is fixed so a caller cannot use the desktop route to reach
++// other listeners in the sandbox.
++const DesktopPort = 6080
++
++// DialDesktop returns a connection to the sandbox's desktop port that speaks
++// HTTP, for one WebSocket session. The caller needs the access that starting a
++// process needs, because a desktop session controls the sandbox interactively.
++// The connection stops carrying data when the sandbox expires.
++func (s *Service) DialDesktop(ctx context.Context, sandboxID string) (net.Conn, error) {
++	instance, revision, err := s.guestTarget(ctx, sandboxID, auth.VerbUpdate)
++	if err != nil {
++		return nil, err
++	}
++	guests := s.config.Guests
++	if guests.ports == nil {
++		return nil, serviceerrors.NewUnavailable("Sandbox desktop access is not available on this installation", guests.portsErr)
++	}
++	header, err := guests.headers(ctx, instance, revision)
++	if err != nil {
++		return nil, err
++	}
++	dialCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
++	defer cancel()
++	conn, err := guests.ports.Dial(dialCtx, substrate.ActorName(instance.Id), DesktopPort, header)
++	if err != nil {
++		return nil, serviceerrors.NewUnavailable("Cannot reach the sandbox desktop", err)
++	}
++	if err := conn.SetDeadline(instance.ExpiresAt.AsTime()); err != nil {
++		_ = conn.Close()
++		return nil, serviceerrors.NewUnavailable("Cannot reach the sandbox desktop", err)
++	}
++	return conn, nil
++}
+diff --git a/go/core/internal/service/sandbox/guest.go b/go/core/internal/service/sandbox/guest.go
+index b3011002..f8f1228e 100644
+--- a/go/core/internal/service/sandbox/guest.go
++++ b/go/core/internal/service/sandbox/guest.go
+@@ -27,6 +27,9 @@ type GuestDialer struct {
+ 	conn          *grpc.ClientConn
+ 	authenticator auth.AuthProvider
+ 	endpoint      string
++	// ports is nil when the router URL cannot serve CONNECT tunnels; portsErr says why.
++	ports    *substrate.ActorPortDialer
++	portsErr error
+ }
+ 
+ func NewGuestDialer(cfg *configv1.SubstrateConfig, authenticator auth.AuthProvider) (*GuestDialer, error) {
+@@ -38,14 +41,15 @@ func NewGuestDialer(cfg *configv1.SubstrateConfig, authenticator auth.AuthProvid
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return &GuestDialer{conn: conn, authenticator: authenticator, endpoint: cfg.GetRouterUrl()}, nil
++	ports, portsErr := substrate.NewActorPortDialer(cfg)
++	return &GuestDialer{conn: conn, authenticator: authenticator, endpoint: cfg.GetRouterUrl(), ports: ports, portsErr: portsErr}, nil
+ }
+ 
+ func (d *GuestDialer) Close() error { return d.conn.Close() }
+ 
+-// context replaces outgoing metadata. A caller cannot redirect a guest request
+-// with an incoming actor header, authority, environment ID, or gRPC target.
+-func (d *GuestDialer) context(ctx context.Context, instance *apiv1.Sandbox, revision *database.SandboxRevision) (context.Context, error) {
++// headers returns the caller's upstream credentials and the Actor route for one
++// guest request. Nothing in it comes from caller-supplied routing input.
++func (d *GuestDialer) headers(ctx context.Context, instance *apiv1.Sandbox, revision *database.SandboxRevision) (http.Header, error) {
+ 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, d.endpoint, nil)
+ 	if err != nil {
+ 		return nil, err
+@@ -57,15 +61,26 @@ func (d *GuestDialer) context(ctx context.Context, instance *apiv1.Sandbox, revi
+ 	if err := d.authenticator.UpstreamAuth(request, session, ""); err != nil {
+ 		return nil, err
+ 	}
++	request.Header.Set("ate-target-actor", revision.ActorTemplateAtespace+"/"+substrate.ActorName(instance.Id))
++	return request.Header, nil
++}
++
++// context replaces outgoing metadata. A caller cannot redirect a guest request
++// with an incoming actor header, authority, environment ID, or gRPC target.
++func (d *GuestDialer) context(ctx context.Context, instance *apiv1.Sandbox, revision *database.SandboxRevision) (context.Context, error) {
++	header, err := d.headers(ctx, instance, revision)
++	if err != nil {
++		return nil, err
++	}
+ 	md := metadata.MD{}
+-	for key, values := range request.Header {
++	for key, values := range header {
+ 		md[strings.ToLower(key)] = values
+ 	}
+-	md.Set("ate-target-actor", revision.ActorTemplateAtespace+"/"+substrate.ActorName(instance.Id))
+ 	return metadata.NewOutgoingContext(ctx, md), nil
+ }
+ 
+-func (s *Service) guestAccess(ctx context.Context, id string, verb auth.Verb) (context.Context, context.CancelFunc, error) {
++// guestTarget authorizes the caller and resolves the ready sandbox's runtime.
++func (s *Service) guestTarget(ctx context.Context, id string, verb auth.Verb) (*apiv1.Sandbox, *database.SandboxRevision, error) {
+ 	if err := uuid.Validate(id); err != nil {
+ 		return nil, nil, serviceerrors.NewInvalidArgument("Sandbox ID must be a UUID", err)
+ 	}
+@@ -80,6 +95,14 @@ func (s *Service) guestAccess(ctx context.Context, id string, verb auth.Verb) (c
+ 	if err != nil {
+ 		return nil, nil, serviceerrors.NewUnavailable("Cannot resolve sandbox runtime", err)
+ 	}
++	return instance, revision, nil
++}
++
++func (s *Service) guestAccess(ctx context.Context, id string, verb auth.Verb) (context.Context, context.CancelFunc, error) {
++	instance, revision, err := s.guestTarget(ctx, id, verb)
++	if err != nil {
++		return nil, nil, err
++	}
+ 	guestCtx, err := s.config.Guests.context(ctx, instance, revision)
+ 	if err != nil {
+ 		return nil, nil, err
+diff --git a/go/core/internal/substrate/router.go b/go/core/internal/substrate/router.go
+index dcb69b6a..7ed3beba 100644
+--- a/go/core/internal/substrate/router.go
++++ b/go/core/internal/substrate/router.go
+@@ -1,8 +1,14 @@
+ package substrate
+ 
+ import (
++	"bufio"
++	"context"
++	"crypto/tls"
+ 	"fmt"
++	"net"
++	"net/http"
+ 	"net/url"
++	"strconv"
+ 
+ 	"google.golang.org/grpc/credentials"
+ 	"google.golang.org/grpc/credentials/insecure"
+@@ -31,3 +37,76 @@ func RouterTransport(cfg *configv1.SubstrateConfig) (string, credentials.Transpo
+ 		return "", nil, fmt.Errorf("substrate router URL must use http or https")
+ 	}
+ }
++
++// routerConnectPort is the Atenet router's CONNECT-TLS Service port. A caller
++// reaches an Actor port other than its default by naming it in a CONNECT
++// authority there; the router accepts only HTTP inside the tunnel.
++const routerConnectPort = "8444"
++
++// ActorPortDialer opens tunnels to Actor ports through the router's CONNECT
++// listener, with the same trust bundle and client certificate as RouterTransport.
++type ActorPortDialer struct {
++	address string
++	tls     *tls.Config
++}
++
++func NewActorPortDialer(cfg *configv1.SubstrateConfig) (*ActorPortDialer, error) {
++	router, err := url.Parse(cfg.GetRouterUrl())
++	if err != nil || router.Hostname() == "" {
++		return nil, fmt.Errorf("invalid Substrate router URL %q", cfg.GetRouterUrl())
++	}
++	// The CONNECT listener has no plaintext equivalent of the https port.
++	if router.Scheme != "https" {
++		return nil, fmt.Errorf("actor port tunnels require an https Substrate router URL")
++	}
++	tlsConfig, err := clientTLSConfig(cfg.GetCaFile(), cfg.GetClientCertFile())
++	if err != nil {
++		return nil, err
++	}
++	tlsConfig.ServerName = router.Hostname()
++	return &ActorPortDialer{address: net.JoinHostPort(router.Hostname(), routerConnectPort), tls: tlsConfig}, nil
++}
++
++// Dial returns a connection whose bytes reach port on the Actor that the
++// ate-target-actor value in header selects. The router reads only the port
++// from the authority; actorName, without its atespace, makes it a valid host.
++func (d *ActorPortDialer) Dial(ctx context.Context, actorName string, port int, header http.Header) (net.Conn, error) {
++	conn, err := (&tls.Dialer{Config: d.tls}).DialContext(ctx, "tcp", d.address)
++	if err != nil {
++		return nil, fmt.Errorf("dial Substrate router CONNECT listener: %w", err)
++	}
++	tunnel, err := connectTunnel(ctx, conn, net.JoinHostPort(actorName, strconv.Itoa(port)), header)
++	if err != nil {
++		_ = conn.Close()
++		return nil, err
++	}
++	return tunnel, nil
++}
++
++// connectTunnel performs the CONNECT handshake on conn. Bytes the router sent
++// after its response stay readable through the returned connection.
++func connectTunnel(ctx context.Context, conn net.Conn, authority string, header http.Header) (net.Conn, error) {
++	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
++	defer stop()
++	request := &http.Request{Method: http.MethodConnect, URL: &url.URL{Host: authority}, Host: authority, Header: header}
++	if err := request.Write(conn); err != nil {
++		return nil, fmt.Errorf("write CONNECT request: %w", err)
++	}
++	reader := bufio.NewReader(conn)
++	response, err := http.ReadResponse(reader, request)
++	if err != nil {
++		return nil, fmt.Errorf("read CONNECT response: %w", err)
++	}
++	if response.StatusCode != http.StatusOK {
++		_ = response.Body.Close()
++		return nil, fmt.Errorf("substrate router rejected CONNECT to %s: %s", authority, response.Status)
++	}
++	return &tunnelConn{Conn: conn, reader: reader}, nil
++}
++
++type tunnelConn struct {
++	net.Conn
++	reader *bufio.Reader
++}
++
++func (c *tunnelConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
+diff --git a/go/core/internal/substrate/router_connect_test.go b/go/core/internal/substrate/router_connect_test.go
+new file mode 100644
+index 00000000..ea8e7e49
+--- /dev/null
++++ b/go/core/internal/substrate/router_connect_test.go
+@@ -0,0 +1,70 @@
++package substrate
++
++import (
++	"bufio"
++	"io"
++	"net"
++	"net/http"
++	"strings"
++	"testing"
++)
++
++func TestConnectTunnel(t *testing.T) {
++	t.Run("Given a router that accepts the tunnel, when a caller connects to an actor port, assert that the route is sent and later bytes reach the actor", func(t *testing.T) {
++		client, router := net.Pipe()
++		defer client.Close()
++		requests := make(chan *http.Request, 1)
++		go func() {
++			defer router.Close()
++			reader := bufio.NewReader(router)
++			request, err := http.ReadRequest(reader)
++			if err != nil {
++				return
++			}
++			requests <- request
++			// The first actor bytes share a write with the response, as a proxy may send them.
++			_, _ = io.WriteString(router, "HTTP/1.1 200 Connection established\r\n\r\nhello")
++			_, _ = io.Copy(router, reader)
++		}()
++
++		tunnel, err := connectTunnel(t.Context(), client, "session-abc:6080", http.Header{"Ate-Target-Actor": {"team/session-abc"}})
++		if err != nil {
++			t.Fatal(err)
++		}
++		request := <-requests
++		if request.Method != http.MethodConnect || request.Host != "session-abc:6080" {
++			t.Errorf("router saw %s %s", request.Method, request.Host)
++		}
++		if request.Header.Get("ate-target-actor") != "team/session-abc" {
++			t.Errorf("actor route = %q", request.Header.Get("ate-target-actor"))
++		}
++		greeting := make([]byte, 5)
++		if _, err := io.ReadFull(tunnel, greeting); err != nil || string(greeting) != "hello" {
++			t.Fatalf("read %q, %v", greeting, err)
++		}
++		if _, err := tunnel.Write([]byte("ping")); err != nil {
++			t.Fatal(err)
++		}
++		echoed := make([]byte, 4)
++		if _, err := io.ReadFull(tunnel, echoed); err != nil || string(echoed) != "ping" {
++			t.Fatalf("echo %q, %v", echoed, err)
++		}
++	})
++
++	t.Run("Given a router that refuses the tunnel, when a caller connects to an actor port, assert that the refusal is returned as an error", func(t *testing.T) {
++		client, router := net.Pipe()
++		defer client.Close()
++		go func() {
++			defer router.Close()
++			if _, err := http.ReadRequest(bufio.NewReader(router)); err != nil {
++				return
++			}
++			_, _ = io.WriteString(router, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
++		}()
++
++		_, err := connectTunnel(t.Context(), client, "session-abc:6080", http.Header{})
++		if err == nil || !strings.Contains(err.Error(), "403") {
++			t.Fatalf("error = %v, want the router's 403", err)
++		}
++	})
++}
+diff --git a/go/core/pkg/app/app.go b/go/core/pkg/app/app.go
+index 012f9f7c..52c43035 100644
+--- a/go/core/pkg/app/app.go
++++ b/go/core/pkg/app/app.go
+@@ -55,6 +55,7 @@ import (
+ 	authimpl "github.com/kagent-dev/kagent/go/core/internal/httpserver/auth"
+ 	"github.com/kagent-dev/kagent/go/core/internal/mcp"
+ 	"github.com/kagent-dev/kagent/go/core/internal/runtimeauth"
++	"github.com/kagent-dev/kagent/go/core/internal/sandboxdesktop"
+ 	"github.com/kagent-dev/kagent/go/core/internal/service/agentidentity"
+ 	"github.com/kagent-dev/kagent/go/core/internal/service/bootstrap"
+ 	"github.com/kagent-dev/kagent/go/core/internal/service/checkpoint"
+@@ -476,6 +477,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
+ 	}
+ 	mux.Handle("/mcp", otelhttp.NewHandler(auth.AuthnMiddleware(authenticator)(mcpHandler), "/mcp"))
+ 	mux.Handle(a2agateway.HTTPPathPrefix, otelhttp.NewHandler(a2agateway.NewHTTPHandler(gateway, authenticator, store), a2agateway.HTTPPathPrefix))
++	mux.Handle(sandboxdesktop.Route, sandboxdesktop.NewHandler(sandboxes, authenticator))
+ 	server, err := grpcserver.New(grpcserver.Config{
+ 		MethodPolicies:        policies,
+ 		RegisterServices:      opts.GRPCServices,
+diff --git a/ui/package.json b/ui/package.json
+index afa33e94..1b1077f6 100644
+--- a/ui/package.json
++++ b/ui/package.json
+@@ -25,6 +25,7 @@
+     "@connectrpc/connect-web": "2.3.0",
+     "@emotion/react": "^11.14.0",
+     "@monaco-editor/react": "^4.7.0",
++    "@novnc/novnc": "1.7.0",
+     "antd": "^6.7.0",
+     "chart.js": "^4.6.1",
+     "date-fns": "^4.4.0",
+@@ -52,6 +53,7 @@
+     "@testing-library/react": "^16.3.3",
+     "@testing-library/user-event": "^14.6.10",
+     "@types/node": "^26.6.6",
++    "@types/novnc__novnc": "^1",
+     "@types/react": "^19.3.0",
+     "@types/react-dom": "^19.3.0",
+     "@vitejs/plugin-react": "^6.3.0",
+diff --git a/ui/src/api/client.ts b/ui/src/api/client.ts
+index 46d0ebaf..4d47db54 100644
+--- a/ui/src/api/client.ts
++++ b/ui/src/api/client.ts
+@@ -47,6 +47,7 @@ import type {
+ } from "./domain/agentTemplates";
+ import type { EgressPolicy, EgressPolicyResource } from "./domain/egressPolicies";
+ import type { SandboxTemplate } from "./domain/sandboxTemplates";
++import type { Sandbox } from "./domain/sandboxes";
+ import type {
+   SubstrateActorPageInput,
+   SubstrateWorkerPageInput,
+@@ -202,6 +203,17 @@ export interface EgressPoliciesApi {
+   sandboxTemplates(namespace?: string, options?: ReadOptions): Promise<SandboxTemplate[]>;
+ }
+ 
++/** The caller's own scratch environments, and the desktop inside one. */
++export interface SandboxesApi {
++  list(options?: ReadOptions): Promise<Sandbox[]>;
++  get(id: string, options?: ReadOptions): Promise<Sandbox>;
++  /** `requestId` is the idempotency key: a retry of a failed create repeats it. */
++  create(input: { template: ResourceRefInput; requestId: string; name?: string }): Promise<Sandbox>;
++  remove(id: string): Promise<void>;
++  /** Resolves once the desktop is listening; rejects if its start script fails. */
++  startDesktop(id: string, options?: ReadOptions): Promise<void>;
++}
++
+ export interface AgentInstancesApi {
+   list(
+     options?: ReadOptions & {
+@@ -294,6 +306,7 @@ export interface KagentApiClient {
+   agentInstances: AgentInstancesApi;
+   agentBuildingBlocks: AgentBuildingBlocksApi;
+   egressPolicies: EgressPoliciesApi;
++  sandboxes: SandboxesApi;
+ }
+ 
+ export function createApiClient(): KagentApiClient {
+@@ -378,6 +391,18 @@ export function createApiClient(): KagentApiClient {
+         invoke("sandboxTemplates.list", { namespace }, options).then(sortedByRef),
+     },
+ 
++    sandboxes: {
++      // Newest first: the one a reader just made is the one they are looking for.
++      list: (options) =>
++        invoke("sandboxes.list", {}, options).then((rows) =>
++          rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)),
++        ),
++      get: (id, options) => invoke("sandboxes.get", { id }, options),
++      create: (input) => invoke("sandboxes.create", input),
++      remove: (id) => invoke("sandboxes.delete", { id }),
++      startDesktop: (id, options) => invoke("sandboxes.startDesktop", { id }, options),
++    },
++
+     agentInstances: {
+ 
+       list: (options) =>
+diff --git a/ui/src/api/domain/sandboxes.test.ts b/ui/src/api/domain/sandboxes.test.ts
+new file mode 100644
+index 00000000..edaf4543
+--- /dev/null
++++ b/ui/src/api/domain/sandboxes.test.ts
+@@ -0,0 +1,101 @@
++import { describe, expect, it } from "vitest";
++import { canOpenDesktop, expiresIn, isDesktopCapable, isSandboxTemplateReady, sandboxLabel, type Sandbox } from "./sandboxes";
++import type { SandboxTemplate } from "./sandboxTemplates";
++
++function template(name: string, annotations?: Record<string, string>, ready = "True"): SandboxTemplate {
++  return {
++    ref: `kagent/${name}`,
++    namespace: "kagent",
++    name,
++    resource: {
++      metadata: { name, namespace: "kagent", annotations },
++      status: { conditions: [{ type: "Ready", status: ready }] },
++    },
++  };
++}
++
++function sandbox(overrides: Partial<Sandbox> = {}): Sandbox {
++  return {
++    id: "2b0f6f0e-6f5d-4f6e-9a55-0d3c1f1f7a10",
++    name: "",
++    creator: "someone",
++    template: "kagent/desktop",
++    state: "ready",
++    operation: "unspecified",
++    createdAt: "",
++    expiresAt: "",
++    ...overrides,
++  };
++}
++
++const desktop = template("desktop", { "kagent.dev/desktop": "true" });
++const plain = template("plain");
++
++describe("isDesktopCapable", () => {
++  it.each([
++    ["the annotation set to true", desktop, true],
++    ["no annotations", plain, false],
++    ["the annotation set to false", template("off", { "kagent.dev/desktop": "false" }), false],
++    ["a value that is not exactly true", template("loud", { "kagent.dev/desktop": "True" }), false],
++    ["another annotation", template("other", { "kagent.dev/other": "true" }), false],
++    ["no template", undefined, false],
++  ])("reads %s", (_case, input, expected) => {
++    expect(isDesktopCapable(input)).toBe(expected);
++  });
++});
++
++describe("canOpenDesktop", () => {
++  const templates = [desktop, plain];
++
++  it("offers the desktop for a ready sandbox of a desktop-capable template", () => {
++    expect(canOpenDesktop(sandbox(), templates)).toBe(true);
++  });
++
++  it.each([
++    ["its template has no desktop", sandbox({ template: "kagent/plain" })],
++    ["it is still being created", sandbox({ state: "creating" })],
++    ["it is suspended", sandbox({ state: "suspended" })],
++    ["its template is not among those the caller can read", sandbox({ template: "elsewhere/desktop" })],
++    ["it names no template", sandbox({ template: undefined })],
++  ])("does not when %s", (_case, input) => {
++    expect(canOpenDesktop(input, templates)).toBe(false);
++  });
++
++  it("does not while the templates have not loaded", () => {
++    expect(canOpenDesktop(sandbox(), undefined)).toBe(false);
++  });
++});
++
++describe("isSandboxTemplateReady", () => {
++  it("reads the Ready condition and nothing else", () => {
++    expect(isSandboxTemplateReady(desktop)).toBe(true);
++    expect(isSandboxTemplateReady(template("preparing", undefined, "False"))).toBe(false);
++    expect(
++      isSandboxTemplateReady({
++        ...plain,
++        resource: { metadata: plain.resource.metadata, status: { conditions: [{ type: "EgressPoliciesApplied", status: "True" }] } },
++      }),
++    ).toBe(false);
++  });
++});
++
++describe("sandboxLabel", () => {
++  it("prefers the reader's name and falls back to a short id", () => {
++    expect(sandboxLabel({ id: "2b0f6f0e-6f5d-4f6e-9a55-0d3c1f1f7a10", name: "scratch" })).toBe("scratch");
++    expect(sandboxLabel({ id: "2b0f6f0e-6f5d-4f6e-9a55-0d3c1f1f7a10", name: " " })).toBe("2b0f6f0e");
++  });
++});
++
++describe("expiresIn", () => {
++  const now = new Date("2026-12-03T12:00:00Z");
++
++  it.each([
++    ["a future expiry", "2026-12-03T12:35:00Z", "in 35 minutes"],
++    ["an expiry that has passed", "2026-12-03T11:59:00Z", "Expired"],
++    ["an expiry of exactly now", "2026-12-03T12:00:00Z", "Expired"],
++    ["no expiry", "", undefined],
++    ["an unparseable expiry", "soon", undefined],
++  ])("reads %s", (_case, expiresAt, expected) => {
++    expect(expiresIn(expiresAt, now)).toBe(expected);
++  });
++});
+diff --git a/ui/src/api/domain/sandboxes.ts b/ui/src/api/domain/sandboxes.ts
+new file mode 100644
+index 00000000..02c91c8e
+--- /dev/null
++++ b/ui/src/api/domain/sandboxes.ts
+@@ -0,0 +1,101 @@
++/**
++ * A standalone scratch environment, as `SandboxService` reports it.
++ *
++ * Database-backed like an agent instance rather than a custom resource, and it
++ * shares that record's lifecycle enums (`RuntimeState`, `RuntimeOperation`), so the
++ * two string unions are reused rather than declared twice.
++ */
++import type {
++  AgentInstanceFailure,
++  AgentInstanceOperation,
++  AgentInstanceState,
++} from "./agentInstances";
++import { formatDistanceStrict } from "date-fns";
++import type { SandboxTemplate } from "./sandboxTemplates";
++
++export type SandboxState = AgentInstanceState;
++export type SandboxOperation = AgentInstanceOperation;
++
++export interface Sandbox {
++  /** UUID. Also the value of the `kagent-sandbox-id` metadata on guest calls. */
++  id: string;
++  /** The reader's own title; empty means unnamed. */
++  name: string;
++  creator: string;
++  /** `namespace/name` of the SandboxTemplate, or undefined when the record carried none. */
++  template?: string;
++  state: SandboxState;
++  /** The lifecycle change in flight; `unspecified` when there is none. */
++  operation: SandboxOperation;
++  failure?: AgentInstanceFailure;
++  /** RFC3339, or empty when the record carried no timestamp. */
++  createdAt: string;
++  /** RFC3339, or empty when the record carried no timestamp. Expiry is automatic. */
++  expiresAt: string;
++}
++
++/**
++ * The call metadata that tells the upstream guest services (`ateenv.v1alpha`) which
++ * sandbox a call is for. They take no sandbox in the request itself.
++ */
++export const SANDBOX_ID_HEADER = "kagent-sandbox-id";
++
++/**
++ * The annotation a SandboxTemplate carries when its image ships the desktop.
++ *
++ * The feature gate: the controller relays VNC for any sandbox, but only an image
++ * built with the desktop has `start-desktop.sh` in it, and the template is the one
++ * place that knows which image a sandbox runs.
++ */
++export const DESKTOP_ANNOTATION = "kagent.dev/desktop";
++
++/** Whether sandboxes made from this template have a desktop to open. */
++export function isDesktopCapable(template: SandboxTemplate | undefined): boolean {
++  return template?.resource.metadata.annotations?.[DESKTOP_ANNOTATION] === "true";
++}
++
++/** Whether the controller reports the template as prepared. A sandbox cannot start from one that is not. */
++export function isSandboxTemplateReady(template: SandboxTemplate): boolean {
++  return (
++    template.resource.status?.conditions?.some(
++      (condition) => condition.type === "Ready" && condition.status === "True",
++    ) ?? false
++  );
++}
++
++/**
++ * Whether to offer this sandbox's desktop: it is running, and its template has one.
++ *
++ * A sandbox whose template is not in `templates` — deleted since, or in a namespace
++ * the caller cannot read — gets no desktop: the annotation is the only evidence
++ * there is one, and absent evidence is not a yes.
++ */
++export function canOpenDesktop(
++  sandbox: Sandbox,
++  templates: readonly SandboxTemplate[] | undefined,
++): boolean {
++  if (sandbox.state !== "ready" || !sandbox.template) return false;
++  return isDesktopCapable(templates?.find((template) => template.ref === sandbox.template));
++}
++
++/** The name a reader gave it, or enough of the id to tell two apart. */
++export function sandboxLabel(sandbox: Pick<Sandbox, "id" | "name">): string {
++  return sandbox.name.trim() || sandbox.id.slice(0, 8);
++}
++
++/**
++ * How long a sandbox has left: "in 35 minutes", "Expired", or nothing to say.
++ *
++ * Expiry is automatic and is not pushed back by activity, so this is a countdown
++ * and not a suggestion. A sandbox can be listed for a moment after its time is up,
++ * which reads as "Expired" rather than as a negative duration.
++ *
++ * @returns undefined when the record carried no usable expiry.
++ */
++export function expiresIn(expiresAt: string, now: Date): string | undefined {
++  if (!expiresAt) return undefined;
++  const expiry = new Date(expiresAt);
++  if (Number.isNaN(expiry.getTime())) return undefined;
++  if (expiry.getTime() <= now.getTime()) return "Expired";
++  return `in ${formatDistanceStrict(expiry, now)}`;
++}
+diff --git a/ui/src/api/grpc/operations.ts b/ui/src/api/grpc/operations.ts
+index a2fa9aa5..b66b3b76 100644
+--- a/ui/src/api/grpc/operations.ts
++++ b/ui/src/api/grpc/operations.ts
+@@ -35,6 +35,11 @@ import { ScheduledRunService } from "@/generated/kagent/api/v1/scheduled_runs_pb
+  * nothing in the app calls them yet. Adding one is a new id here, not a new path
+  * anywhere else.
+  *
++ * - **`sandboxes.startDesktop`** is `ProcessService/StartProcess` followed by
++ *   `GetProcess` until the process exits. The guest services are upstream
++ *   (`ateenv.v1alpha`), served by the same apiserver, and know nothing of sandboxes:
++ *   which one a call is for travels as `kagent-sandbox-id` metadata on every call.
++ *
+  * `CheckpointService` is reached through the `agentInstances.checkpoints.*` ids, and
+  * **`agentInstances.fork`** composes two of them — a checkpoint of the conversation
+  * as it stands, then a fork of it. `GetCheckpoint` and `DeleteCheckpoint` have no id:
+@@ -60,6 +65,8 @@ import {
+   SandboxTemplateService,
+   type SandboxTemplate as PbSandboxTemplate,
+ } from "@/generated/kagent/api/v1/sandbox_templates_pb";
++import { SandboxService, type Sandbox as PbSandbox } from "@/generated/kagent/api/v1/sandboxes_pb";
++import { ProcessService, ProcessState } from "@/generated/ateenv/v1alpha/guest_pb";
+ import type { SessionShare as PbSessionShare } from "@/generated/kagent/api/v1/sessions_pb";
+ import type { Session as PbSession } from "@/generated/kagent/api/v1/sessions_pb";
+ import {
+@@ -110,6 +117,7 @@ import type {
+ import type { Checkpoint, CheckpointState } from "../domain/checkpoints";
+ import type { EgressPolicy, EgressPolicyResource } from "../domain/egressPolicies";
+ import type { SandboxTemplate, SandboxTemplateResource } from "../domain/sandboxTemplates";
++import { SANDBOX_ID_HEADER, type Sandbox } from "../domain/sandboxes";
+ import type {
+   ApiOperations,
+   OperationCallOptions,
+@@ -1316,6 +1324,176 @@ const egressPolicies: Pick<
+ 
+ // endregion
+ 
++// region Sandboxes
++
++function toSandbox(sandbox: PbSandbox): Sandbox {
++  return {
++    id: sandbox.id,
++    name: sandbox.name,
++    creator: sandbox.creator,
++    template: orUndefined(refToString(sandbox.sandboxTemplate)),
++    // The same two enums a Session carries, read the same way: see `toAgentInstance`
++    // for why the fallback to "unknown" is not dead code.
++    state: INSTANCE_STATE_BY_ENUM[sandbox.state] ?? "unknown",
++    operation: INSTANCE_OPERATION_BY_ENUM[sandbox.operation] ?? "unknown",
++    failure: sandbox.failure
++      ? {
++          reason: orUndefined(sandbox.failure.reason),
++          message: orUndefined(sandbox.failure.message),
++        }
++      : undefined,
++    createdAt: isoFrom(sandbox.createdAt),
++    expiresAt: isoFrom(sandbox.expiresAt),
++  };
++}
++
++/** Idempotent; exits 0 once the VNC ports are listening, at once if they already are. */
++const START_DESKTOP_COMMAND = ["/usr/local/bin/start-desktop.sh"];
++const DESKTOP_POLL_INTERVAL_MS = 500;
++/** The script answers within about ten seconds; well past that it is stuck, not slow. */
++const DESKTOP_START_TIMEOUT_MS = 60_000;
++
++/**
++ * Creation runs inline: the RPC answers once the sandbox is up, not once it is
++ * accepted, so the default unary deadline would abandon a create that was going to
++ * succeed.
++ */
++const SANDBOX_CREATE_TIMEOUT_MS = 180_000;
++
++/** A pause a cancelled operation does not sit out. */
++function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
++  return new Promise((resolve, reject) => {
++    if (signal?.aborted) {
++      reject(signal.reason);
++      return;
++    }
++    const onAbort = () => {
++      clearTimeout(timer);
++      reject(signal?.reason);
++    };
++    const timer = setTimeout(() => {
++      signal?.removeEventListener("abort", onAbort);
++      resolve();
++    }, ms);
++    signal?.addEventListener("abort", onAbort, { once: true });
++  });
++}
++
++const sandboxes: Pick<
++  ApiOperations,
++  | "sandboxes.list"
++  | "sandboxes.get"
++  | "sandboxes.create"
++  | "sandboxes.delete"
++  | "sandboxes.startDesktop"
++> = {
++  // Paged like `agentInstances.list`, and followed to the end for the same reasons.
++  "sandboxes.list": async (input, options) => {
++    const name = "SandboxService/ListSandboxes";
++    const rows: Sandbox[] = [];
++    let pageToken = "";
++
++    for (let page = 0; page < INSTANCE_PAGE_LIMIT; page += 1) {
++      const response = await rpc(name, options.signal, () =>
++        serviceClient(SandboxService).listSandboxes(
++          { sandboxTemplate: input.template, page: { pageToken } },
++          call("sandboxes.list", options),
++        ),
++      );
++      rows.push(...list(response.sandboxes).map(toSandbox));
++
++      const next = response.page?.nextPageToken ?? "";
++      if (!next) return rows;
++      if (next === pageToken) {
++        throw new ApiError(
++          "The API repeated the same page of sandboxes instead of advancing.",
++          { kind: "parse", url: name },
++        );
++      }
++      pageToken = next;
++    }
++
++    throw new ApiError(
++      `The API offered more than ${INSTANCE_PAGE_LIMIT} pages of sandboxes; the list was not read to the end.`,
++      { kind: "parse", url: name },
++    );
++  },
++
++  "sandboxes.get": async (input, options) => {
++    const name = "SandboxService/GetSandbox";
++    const response = await rpc(name, options.signal, () =>
++      serviceClient(SandboxService).getSandbox(
++        { sandboxId: input.id },
++        call("sandboxes.get", options),
++      ),
++    );
++    return toSandbox(required(response.sandbox, name, `sandbox ${input.id}`));
++  },
++
++  "sandboxes.create": async (input, options) => {
++    const name = "SandboxService/CreateSandbox";
++    const response = await rpc(name, options.signal, () =>
++      serviceClient(SandboxService).createSandbox(
++        // No `ttl`: omission is the operator's default, which is a better answer
++        // than a lifetime invented here.
++        { sandboxTemplate: input.template, requestId: input.requestId, name: input.name ?? "" },
++        { ...call("sandboxes.create", options), timeoutMs: SANDBOX_CREATE_TIMEOUT_MS },
++      ),
++    );
++    return toSandbox(required(response.sandbox, name, "created sandbox"));
++  },
++
++  "sandboxes.delete": async (input, options) => {
++    await rpc("SandboxService/DeleteSandbox", options.signal, () =>
++      serviceClient(SandboxService).deleteSandbox(
++        { sandboxId: input.id },
++        call("sandboxes.delete", options),
++      ),
++    );
++  },
++
++  "sandboxes.startDesktop": async (input, options) => {
++    // The guest services do not take a sandbox in the request: it is call metadata,
++    // and a call without it has nowhere to go.
++    const guestCall = {
++      ...call("sandboxes.startDesktop", options),
++      headers: { [SANDBOX_ID_HEADER]: input.id },
++    };
++    const processes = serviceClient(ProcessService);
++
++    const startName = "ProcessService/StartProcess";
++    let proc = await rpc(startName, options.signal, () =>
++      processes.startProcess({ command: START_DESKTOP_COMMAND }, guestCall),
++    );
++
++    const getName = "ProcessService/GetProcess";
++    const deadline = Date.now() + DESKTOP_START_TIMEOUT_MS;
++    while (proc.state !== ProcessState.EXITED) {
++      if (Date.now() >= deadline) {
++        throw new ApiError(
++          `The desktop did not finish starting within ${DESKTOP_START_TIMEOUT_MS / 1000} seconds.`,
++          { kind: "timeout", url: getName },
++        );
++      }
++      await pause(DESKTOP_POLL_INTERVAL_MS, options.signal);
++      const processId = proc.processId;
++      proc = await rpc(getName, options.signal, () =>
++        processes.getProcess({ processId }, guestCall),
++      );
++    }
++
++    if (proc.exitCode !== 0) {
++      throw new ApiError(
++        `The desktop failed to start: ${START_DESKTOP_COMMAND[0]} exited with code ${proc.exitCode}. ` +
++          "Check that the sandbox's image includes the desktop.",
++        { kind: "http", url: getName },
++      );
++    }
++  },
++};
++
++// endregion
++
+ // region Cluster
+ 
+ /** Convert upstream inventory rows for the UI. */
+@@ -1525,6 +1703,7 @@ export const defaultOperations: ApiOperations = {
+  ...agents,
+   ...agentBuildingBlocks,
+   ...egressPolicies,
++  ...sandboxes,
+   ...models,
+   ...toolServers,
+   ...prompts,
+diff --git a/ui/src/api/hooks/useSandboxes.ts b/ui/src/api/hooks/useSandboxes.ts
+new file mode 100644
+index 00000000..e9d385bf
+--- /dev/null
++++ b/ui/src/api/hooks/useSandboxes.ts
+@@ -0,0 +1,31 @@
++import { apiClient } from "../client";
++import type { Sandbox } from "../domain/sandboxes";
++import { type ApiResource, useApiResource } from "./useApiResource";
++import { useInvalidateKeys } from "./useInvalidateKeys";
++
++/**
++ * How often the list re-reads itself.
++ *
++ * A sandbox changes without anyone on this page doing anything: creation finishes,
++ * it expires, another tab deletes it. Nothing pushes those, so the list polls.
++ */
++const SANDBOX_REFRESH_MS = 10_000;
++
++/** The caller's own sandboxes, newest first, re-read on an interval. */
++export function useSandboxes(): ApiResource<Sandbox[]> {
++  return useApiResource(["sandboxes.list"], () => apiClient.sandboxes.list(), {
++    refreshInterval: SANDBOX_REFRESH_MS,
++  });
++}
++
++/** One sandbox; reads nothing until the id is known. */
++export function useSandbox(id: string | undefined): ApiResource<Sandbox> {
++  return useApiResource(id ? ["sandboxes.get", id] : null, () => apiClient.sandboxes.get(id ?? ""));
++}
++
++const KEYS = ["sandboxes."];
++
++/** Re-reads every sandbox list and detail on screen. */
++export function useInvalidateSandboxes(): () => Promise<void> {
++  return useInvalidateKeys(KEYS);
++}
+diff --git a/ui/src/api/index.ts b/ui/src/api/index.ts
+index 88a5478a..7625b047 100644
+--- a/ui/src/api/index.ts
++++ b/ui/src/api/index.ts
+@@ -28,6 +28,7 @@ export type {
+   ModelsApi,
+   AgentInstancesApi,
+   NamespacesApi,
++  SandboxesApi,
+   PromptsApi,
+   SubstrateApi,
+   ReadOptions,
+@@ -36,6 +37,7 @@ export type {
+ export { invoke, operationIds } from "./operations";
+ export type {
+   AgentInstanceRef,
++  SandboxRef,
+   ApiOperation,
+   ApiOperations,
+   OperationCallOptions,
+@@ -84,6 +86,9 @@ export * from "./domain/agents";
+ export * from "./domain/checkpoints";
+ export * from "./domain/egressPolicies";
+ export * from "./domain/sandboxTemplates";
++export * from "./domain/sandboxes";
++export { useSandbox, useSandboxes, useInvalidateSandboxes } from "./hooks/useSandboxes";
++export { sandboxDesktopUrl } from "./sandboxDesktopUrl";
+ export {
+   useEgressPolicies,
+   useEgressPolicy,
+diff --git a/ui/src/api/operations.ts b/ui/src/api/operations.ts
+index f35f66a9..928addfc 100644
+--- a/ui/src/api/operations.ts
++++ b/ui/src/api/operations.ts
+@@ -72,6 +72,7 @@ import type {
+ } from "./domain/agentTemplates";
+ import type { EgressPolicy, EgressPolicyResource } from "./domain/egressPolicies";
+ import type { SandboxTemplate } from "./domain/sandboxTemplates";
++import type { Sandbox } from "./domain/sandboxes";
+ 
+ /** An operation that takes nothing. Written `{}` at the call site. */
+ export type NoInput = Record<string, never>;
+@@ -87,6 +88,11 @@ export interface AgentInstanceRef {
+   id: string;
+ }
+ 
++/** A database-backed sandbox, identified by UUID. */
++export interface SandboxRef {
++  id: string;
++}
++
+ /** One page in Substrate's native order. */
+ export interface SubstratePageInput {
+   /** Requested rows per upstream page; the returned page may be shorter. */
+@@ -345,6 +351,28 @@ export interface OperationMap {
+   /** Empty namespace lists every namespace the caller may read. */
+   "sandboxTemplates.list": { input: { namespace?: string }; output: SandboxTemplate[] };
+ 
++  /** The caller's own sandboxes; the controller never lists anybody else's. */
++  "sandboxes.list": { input: { template?: ResourceRefInput }; output: Sandbox[] };
++  "sandboxes.get": { input: SandboxRef; output: Sandbox };
++  /**
++   * Creates a sandbox from a prepared template. Runs inline, so it answers once the
++   * sandbox exists; a retry after a failure must repeat the same `requestId`.
++   */
++  "sandboxes.create": {
++    input: { template: ResourceRefInput; requestId: string; name?: string };
++    output: Sandbox;
++  };
++  "sandboxes.delete": { input: SandboxRef; output: void };
++  /**
++   * Starts the desktop inside a sandbox and resolves once it is listening.
++   *
++   * Two guest RPCs as one operation: `StartProcess` of the image's start script, then
++   * `GetProcess` until it exits. The script is idempotent, so calling this for a
++   * desktop that is already up is cheap and is how a page makes sure before
++   * connecting. Rejects when the script exits nonzero or does not finish in time.
++   */
++  "sandboxes.startDesktop": { input: SandboxRef; output: void };
++
+   "namespaces.list": { input: NoInput; output: NamespaceResponse[] };
+   /**
+    * Counts, and the two lists small enough to travel whole.
+diff --git a/ui/src/api/sandboxDesktopUrl.test.ts b/ui/src/api/sandboxDesktopUrl.test.ts
+new file mode 100644
+index 00000000..41b557f5
+--- /dev/null
++++ b/ui/src/api/sandboxDesktopUrl.test.ts
+@@ -0,0 +1,23 @@
++import { describe, expect, it } from "vitest";
++import { buildSandboxDesktopUrl } from "./sandboxDesktopUrl";
++
++const ID = "2b0f6f0e-6f5d-4f6e-9a55-0d3c1f1f7a10";
++
++describe("buildSandboxDesktopUrl", () => {
++  it.each([
++    ["a root-relative base on a plain page", "/api", "http://localhost:8001", `ws://localhost:8001/api/sandboxes/${ID}/vnc`],
++    ["a root-relative base on a TLS page", "/api", "https://kagent.example.com", `wss://kagent.example.com/api/sandboxes/${ID}/vnc`],
++    ["a base under the app's base path", "/ui/api", "https://kagent.example.com", `wss://kagent.example.com/ui/api/sandboxes/${ID}/vnc`],
++    ["a trailing slash on the base", "/api/", "https://kagent.example.com", `wss://kagent.example.com/api/sandboxes/${ID}/vnc`],
++    ["an absolute http base", "http://localhost:8083/api", "https://kagent.example.com", `ws://localhost:8083/api/sandboxes/${ID}/vnc`],
++    ["an absolute https base", "https://api.example.com/v1", "http://localhost:8001", `wss://api.example.com/v1/sandboxes/${ID}/vnc`],
++  ])("builds a WebSocket URL from %s", (_case, base, page, expected) => {
++    expect(buildSandboxDesktopUrl(base, ID, page)).toBe(expected);
++  });
++
++  it("escapes an id that is not a UUID rather than letting it change the path", () => {
++    expect(buildSandboxDesktopUrl("/api", "../admin", "http://localhost:8001")).toBe(
++      "ws://localhost:8001/api/sandboxes/..%2Fadmin/vnc",
++    );
++  });
++});
+diff --git a/ui/src/api/sandboxDesktopUrl.ts b/ui/src/api/sandboxDesktopUrl.ts
+new file mode 100644
+index 00000000..943933e2
+--- /dev/null
++++ b/ui/src/api/sandboxDesktopUrl.ts
+@@ -0,0 +1,40 @@
++/**
++ * Where a sandbox's desktop is reached.
++ *
++ * Not an operation, and not gRPC: the controller relays the sandbox's VNC server as
++ * a WebSocket carrying RFB in binary frames — what websockify does — so a stock
++ * noVNC client connects to it directly. It hangs off the same root as every other
++ * call, which is why this reads `grpcBaseUrl()` rather than rebuilding it: a
++ * deployment that re-points the API moves the desktop with it.
++ *
++ * A browser cannot put headers on a WebSocket handshake, so this endpoint is
++ * authenticated by the same-origin session cookie and by nothing a
++ * `registerAuthTokenSource` supplies.
++ */
++
++import { grpcBaseUrl } from "./transport";
++
++/**
++ * The absolute `ws:`/`wss:` address of one sandbox's desktop.
++ *
++ * `WebSocket` accepts neither a relative URL (in every browser) nor an `http:`
++ * one, and the API root is `/api` by default — so it is resolved against the page
++ * and its scheme swapped, keeping TLS when the page has it.
++ *
++ * @param apiBase the API root: absolute, or relative to the page.
++ * @param pageUrl what a relative root is relative to; the document's base URL.
++ */
++export function buildSandboxDesktopUrl(apiBase: string, sandboxId: string, pageUrl: string): string {
++  const root = apiBase.endsWith("/") ? apiBase.slice(0, -1) : apiBase;
++  const url = new URL(`${root}/sandboxes/${encodeURIComponent(sandboxId)}/vnc`, pageUrl);
++  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
++  return url.toString();
++}
++
++/** The desktop of one sandbox, on the backend this app is talking to. */
++export function sandboxDesktopUrl(sandboxId: string): string {
++  // `location.origin`, not `document.baseURI`: the root already carries the app's
++  // base path (`withBasePath` in `config.ts`), and resolving a bare `api` against a
++  // deep page URL would land somewhere else entirely.
++  return buildSandboxDesktopUrl(grpcBaseUrl(), sandboxId, window.location.origin);
++}
+diff --git a/ui/src/components/Structure/navItems.ts b/ui/src/components/Structure/navItems.ts
+index 6fe34786..4d682a79 100644
+--- a/ui/src/components/Structure/navItems.ts
++++ b/ui/src/components/Structure/navItems.ts
+@@ -1,6 +1,7 @@
+ import {
+   CalendarClock,
+   Boxes,
++  Container,
+   LayoutDashboard,
+   MessageSquareText,
+   ShieldCheck,
+@@ -76,6 +77,13 @@ export const coreNavItems: NavItem[] = [
+     icon: MessageSquareText,
+     order: 500,
+   },
++  {
++    key: "sandboxes",
++    label: "Sandboxes",
++    path: paths.sandboxes,
++    icon: Container,
++    order: 550,
++  },
+   {
+     key: "substrate",
+     label: "Substrate",
+diff --git a/ui/src/components/sandbox-desktop/DesktopSession.tsx b/ui/src/components/sandbox-desktop/DesktopSession.tsx
+new file mode 100644
+index 00000000..2d484ed5
+--- /dev/null
++++ b/ui/src/components/sandbox-desktop/DesktopSession.tsx
+@@ -0,0 +1,196 @@
++import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
++import { Alert, Button, Space, Spin, Tag, Tooltip } from "antd";
++import { Maximize, Minimize, RotateCw, Unplug } from "lucide-react";
++import { useTheme } from "@emotion/react";
++import { apiClient, sandboxDesktopUrl } from "@/api";
++import { statusAfter, type DesktopStatus, type ViewerEvent } from "./desktopStatus";
++
++// Its own chunk: noVNC is only fetched by someone who opens a desktop.
++const DesktopViewer = lazy(() => import("./DesktopViewer"));
++
++const STATUS_TAG: Record<DesktopStatus["phase"], { label: string; color: string }> = {
++  starting: { label: "Starting desktop", color: "processing" },
++  connecting: { label: "Connecting", color: "processing" },
++  connected: { label: "Connected", color: "success" },
++  disconnected: { label: "Disconnected", color: "default" },
++  failed: { label: "Failed", color: "error" },
++};
++
++function messageOf(cause: unknown): string {
++  return cause instanceof Error ? cause.message : String(cause);
++}
++
++/**
++ * A sandbox's desktop: start it, connect to it, and the controls around it.
++ *
++ * Mounted only for a sandbox that can have a desktop right now, so every mount
++ * starts from "starting" and nothing in here has to ask whether it should be running.
++ *
++ * Each attempt is the same two steps — make sure the desktop is up, then open the
++ * relay — and Reconnect runs both again rather than only the second: the start
++ * script is idempotent and returns at once when the desktop is already listening,
++ * and a desktop that died is the likeliest reason to be reconnecting.
++ */
++export function DesktopSession({ sandboxId }: { sandboxId: string }) {
++  const theme = useTheme();
++  const [attempt, setAttempt] = useState(0);
++  const [status, setStatus] = useState<DesktopStatus>({ phase: "starting" });
++
++  useEffect(() => {
++    const controller = new AbortController();
++    apiClient.sandboxes.startDesktop(sandboxId, { signal: controller.signal }).then(
++      () => {
++        if (!controller.signal.aborted) setStatus({ phase: "connecting" });
++      },
++      (cause: unknown) => {
++        if (!controller.signal.aborted) setStatus({ phase: "failed", message: messageOf(cause) });
++      },
++    );
++    // Abandons the wait, not the desktop: a start that is under way finishes on
++    // its own inside the sandbox.
++    return () => controller.abort();
++  }, [sandboxId, attempt]);
++
++  const reconnect = () => {
++    setStatus({ phase: "starting" });
++    setAttempt((value) => value + 1);
++  };
++  // Unmounting the viewer is what disconnects it; its late events are dropped.
++  const disconnect = () => setStatus({ phase: "disconnected" });
++
++  const onViewerEvent = useCallback((event: ViewerEvent) => {
++    setStatus((current) => statusAfter(current, event));
++  }, []);
++
++  const frame = useRef<HTMLDivElement>(null);
++  const [isFullscreen, setFullscreen] = useState(false);
++  useEffect(() => {
++    const sync = () => setFullscreen(document.fullscreenElement === frame.current);
++    document.addEventListener("fullscreenchange", sync);
++    return () => document.removeEventListener("fullscreenchange", sync);
++  }, []);
++  const toggleFullscreen = () => {
++    const request = isFullscreen ? document.exitFullscreen() : frame.current?.requestFullscreen();
++    // Refused when the browser or an embedding frame does not allow it; the button
++    // simply does nothing then, and the desktop is unaffected.
++    void request?.catch(() => {});
++  };
++
++  const live = status.phase === "connecting" || status.phase === "connected";
++  const tag = STATUS_TAG[status.phase];
++  const message = status.phase === "failed" || status.phase === "disconnected" ? status.message : undefined;
++
++  return (
++    <div
++      ref={frame}
++      data-testid="sandbox-desktop"
++      css={{
++        display: "flex",
++        flexDirection: "column",
++        gap: theme.space(3),
++        // The page's own header and padding sit above; the desktop takes the rest.
++        height: "calc(100vh - 230px)",
++        minHeight: 420,
++        "&:fullscreen": { height: "100vh", padding: theme.space(3), background: theme.color.bg },
++      }}
++    >
++      <div css={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: theme.space(3) }}>
++        <Tag
++          color={tag.color}
++          data-testid="sandbox-desktop-status"
++          data-phase={status.phase}
++          // Announced, because the phases change with nobody touching the page.
++          role="status"
++          aria-live="polite"
++        >
++          {tag.label}
++        </Tag>
++        <Space size={8}>
++          <Button
++            icon={<RotateCw size={14} aria-hidden />}
++            onClick={reconnect}
++            disabled={status.phase === "starting"}
++            data-testid="sandbox-desktop-reconnect"
++          >
++            Reconnect
++          </Button>
++          <Button
++            icon={<Unplug size={14} aria-hidden />}
++            onClick={disconnect}
++            disabled={!live}
++            data-testid="sandbox-desktop-disconnect"
++          >
++            Disconnect
++          </Button>
++          <Tooltip title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}>
++            <Button
++              icon={isFullscreen ? <Minimize size={14} aria-hidden /> : <Maximize size={14} aria-hidden />}
++              onClick={toggleFullscreen}
++              aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
++              aria-pressed={isFullscreen}
++              data-testid="sandbox-desktop-fullscreen"
++            />
++          </Tooltip>
++        </Space>
++      </div>
++
++      {status.phase === "failed" ? (
++        <Alert
++          type="error"
++          showIcon
++          title="The desktop is not available"
++          description={status.message}
++          data-testid="sandbox-desktop-error"
++          action={
++            <Button size="small" onClick={reconnect}>
++              Try again
++            </Button>
++          }
++        />
++      ) : message ? (
++        <Alert type="warning" showIcon title={message} data-testid="sandbox-desktop-notice" />
++      ) : null}
++
++      <div
++        css={{
++          position: "relative",
++          flex: 1,
++          minHeight: 0,
++          border: `1px solid ${theme.color.border}`,
++          borderRadius: theme.radius.md,
++          background: "#000",
++          overflow: "hidden",
++        }}
++      >
++        {live ? (
++          <Suspense fallback={null}>
++            <DesktopViewer key={attempt} url={sandboxDesktopUrl(sandboxId)} onEvent={onViewerEvent} />
++          </Suspense>
++        ) : null}
++        {status.phase !== "connected" ? (
++          <div
++            css={{
++              position: "absolute",
++              inset: 0,
++              display: "flex",
++              alignItems: "center",
++              justifyContent: "center",
++              color: "rgba(255, 255, 255, 0.72)",
++              // Lets a click through to the canvas while the handshake finishes.
++              pointerEvents: "none",
++            }}
++          >
++            {status.phase === "starting" || status.phase === "connecting" ? (
++              <Space orientation="vertical" align="center">
++                <Spin />
++                <span>{status.phase === "starting" ? "Starting the desktop in the sandbox…" : "Connecting to the desktop…"}</span>
++              </Space>
++            ) : (
++              <span>{status.phase === "failed" ? "No desktop to show." : "Disconnected."}</span>
++            )}
++          </div>
++        ) : null}
++      </div>
++    </div>
++  );
++}
+diff --git a/ui/src/components/sandbox-desktop/DesktopViewer.tsx b/ui/src/components/sandbox-desktop/DesktopViewer.tsx
+new file mode 100644
+index 00000000..bec101c6
+--- /dev/null
++++ b/ui/src/components/sandbox-desktop/DesktopViewer.tsx
+@@ -0,0 +1,118 @@
++import { useEffect, useRef } from "react";
++import RFB from "@novnc/novnc";
++import type { ViewerEvent } from "./desktopStatus";
++
++/**
++ * How long the handshake may take before it is called a failure.
++ *
++ * noVNC has no connect timeout of its own, and a proxy that accepts the request but
++ * never upgrades it leaves the socket open and silent: without this the page would
++ * say "Connecting" for as long as the tab stayed open.
++ */
++const CONNECT_TIMEOUT_MS = 20_000;
++
++/**
++ * One RFB connection, drawn into a box that fills its parent.
++ *
++ * The only module that imports noVNC, and loaded lazily for that reason (see
++ * `DesktopSession`): the client is a few hundred kilobytes nobody needs until they
++ * open a desktop, and its entry module uses top-level await, which is fine in a
++ * chunk of its own.
++ *
++ * One mount is one connection. There is no reconnect in here — the parent remounts
++ * this with a new `key` — so the cleanup below is the whole lifecycle: whatever
++ * removes this component disconnects it.
++ */
++export default function DesktopViewer({
++  url,
++  onEvent,
++}: {
++  /** Absolute `ws:`/`wss:` address of the controller's VNC relay. */
++  url: string;
++  onEvent: (event: ViewerEvent) => void;
++}) {
++  const screen = useRef<HTMLDivElement>(null);
++  // Read through a ref so a parent re-rendering with a new callback does not tear
++  // the connection down and open another.
++  const report = useRef(onEvent);
++  useEffect(() => {
++    report.current = onEvent;
++  }, [onEvent]);
++
++  useEffect(() => {
++    const target = screen.current;
++    if (!target) return;
++
++    // Events from a connection this effect has already given up on are dropped:
++    // `disconnect()` is asynchronous, and under StrictMode the first mount's
++    // "disconnected" would otherwise land on the second mount's status.
++    let current = true;
++    const emit = (event: ViewerEvent) => {
++      if (current) report.current(event);
++    };
++
++    let rfb: RFB;
++    try {
++      // `binary` is the subprotocol websockify speaks, and the relay with it. No
++      // credentials: the desktop has no VNC password, the controller is the gate.
++      rfb = new RFB(target, url, { wsProtocols: ["binary"] });
++    } catch (cause) {
++      emit({ type: "refused", reason: cause instanceof Error ? cause.message : String(cause) });
++      return;
++    }
++
++    // Fit the remote screen to this box. noVNC watches the box itself with a
++    // ResizeObserver, so a window resize or entering fullscreen re-fits with no
++    // help from here.
++    rfb.scaleViewport = true;
++    // Never ask the server to change resolution: x11vnc does not resize the X
++    // display, and asking only produces a session that ignores the request.
++    rfb.resizeSession = false;
++    rfb.background = "transparent";
++
++    // Reported as the socket closing before it connected, which is what it amounts
++    // to; the parent then unmounts this, and the cleanup below closes the socket.
++    const timeout = window.setTimeout(() => emit({ type: "disconnected", clean: false }), CONNECT_TIMEOUT_MS);
++
++    rfb.addEventListener("connect", () => {
++      window.clearTimeout(timeout);
++      emit({ type: "connected" });
++      rfb.focus();
++    });
++    rfb.addEventListener("disconnect", (event) => {
++      window.clearTimeout(timeout);
++      emit({ type: "disconnected", clean: event.detail.clean });
++    });
++    rfb.addEventListener("securityfailure", (event) => {
++      emit({
++        type: "refused",
++        reason: `The desktop refused the connection${event.detail.reason ? `: ${event.detail.reason}` : "."}`,
++      });
++    });
++    rfb.addEventListener("credentialsrequired", () => {
++      emit({
++        type: "refused",
++        reason: "The desktop asked for a password. Sandbox desktops are expected to have none, so this page cannot supply one.",
++      });
++      rfb.disconnect();
++    });
++
++    return () => {
++      current = false;
++      window.clearTimeout(timeout);
++      try {
++        rfb.disconnect();
++      } catch {
++        // Already disconnected, which is the state this was after.
++      }
++    };
++  }, [url]);
++
++  return (
++    <div
++      ref={screen}
++      data-testid="sandbox-desktop-screen"
++      css={{ position: "absolute", inset: 0, overflow: "hidden" }}
++    />
++  );
++}
+diff --git a/ui/src/components/sandbox-desktop/desktopStatus.test.ts b/ui/src/components/sandbox-desktop/desktopStatus.test.ts
+new file mode 100644
+index 00000000..fbd913d5
+--- /dev/null
++++ b/ui/src/components/sandbox-desktop/desktopStatus.test.ts
+@@ -0,0 +1,31 @@
++import { describe, expect, it } from "vitest";
++import { CONNECT_FAILED_MESSAGE, statusAfter } from "./desktopStatus";
++
++describe("statusAfter", () => {
++  it("reports a socket that closed before connecting as a failure to connect", () => {
++    expect(statusAfter({ phase: "connecting" }, { type: "disconnected", clean: false })).toEqual({
++      phase: "failed",
++      message: CONNECT_FAILED_MESSAGE,
++    });
++  });
++
++  it("reports a dropped connection as lost and a closed one as plainly disconnected", () => {
++    expect(statusAfter({ phase: "connected" }, { type: "disconnected", clean: false })).toEqual({
++      phase: "disconnected",
++      message: "The connection to the desktop was lost.",
++    });
++    expect(statusAfter({ phase: "connected" }, { type: "disconnected", clean: true })).toEqual({
++      phase: "disconnected",
++    });
++  });
++
++  it("keeps a refusal's reason when the socket then closes", () => {
++    const refused = statusAfter({ phase: "connecting" }, { type: "refused", reason: "Too many attempts" });
++    expect(refused).toEqual({ phase: "failed", message: "Too many attempts" });
++    expect(statusAfter(refused, { type: "disconnected", clean: true })).toBe(refused);
++  });
++
++  it("becomes connected once the handshake completes", () => {
++    expect(statusAfter({ phase: "connecting" }, { type: "connected" })).toEqual({ phase: "connected" });
++  });
++});
+diff --git a/ui/src/components/sandbox-desktop/desktopStatus.ts b/ui/src/components/sandbox-desktop/desktopStatus.ts
+new file mode 100644
+index 00000000..e51688ae
+--- /dev/null
++++ b/ui/src/components/sandbox-desktop/desktopStatus.ts
+@@ -0,0 +1,51 @@
++/** Where a desktop session is, in the terms the page shows. */
++export type DesktopStatus =
++  /** The start script is running inside the sandbox. */
++  | { phase: "starting" }
++  /** The WebSocket is opening, or the RFB handshake is under way. */
++  | { phase: "connecting" }
++  | { phase: "connected" }
++  /** Ended, by the reader or by the far side. `message` says which when it matters. */
++  | { phase: "disconnected"; message?: string }
++  /** Never got as far as a picture. */
++  | { phase: "failed"; message: string };
++
++/** What the viewer reports back about its one connection. */
++export type ViewerEvent =
++  | { type: "connected" }
++  /** `clean` is noVNC's: false when the socket dropped rather than closed. */
++  | { type: "disconnected"; clean: boolean }
++  | { type: "refused"; reason: string };
++
++/**
++ * A browser hides the HTTP status of a failed WebSocket upgrade, so 409 (sandbox not
++ * ready), 502 (desktop not listening) and 403/404 all arrive as the same closed
++ * socket. This says what can be said without knowing which.
++ */
++export const CONNECT_FAILED_MESSAGE =
++  "Could not connect to the desktop. Is the desktop started? The sandbox may also have " +
++  "been suspended or expired, or you may not have access to it. Reconnect starts the desktop again and retries.";
++
++/**
++ * The status after a viewer event.
++ *
++ * The one judgement in here: a socket that closes before it ever connected is a
++ * failure to connect, while the same event after a picture was showing is a
++ * disconnection. noVNC reports both as `disconnect`.
++ */
++export function statusAfter(current: DesktopStatus, event: ViewerEvent): DesktopStatus {
++  switch (event.type) {
++    case "connected":
++      return { phase: "connected" };
++    case "refused":
++      return { phase: "failed", message: event.reason };
++    case "disconnected":
++      // A refusal is followed by the socket closing; the reason already on screen
++      // is the more useful of the two.
++      if (current.phase === "failed") return current;
++      if (current.phase !== "connected") return { phase: "failed", message: CONNECT_FAILED_MESSAGE };
++      return event.clean
++        ? { phase: "disconnected" }
++        : { phase: "disconnected", message: "The connection to the desktop was lost." };
++  }
++}
+diff --git a/ui/src/mocks/fixtures.ts b/ui/src/mocks/fixtures.ts
+index 315e1f2c..9ce97da5 100644
+--- a/ui/src/mocks/fixtures.ts
++++ b/ui/src/mocks/fixtures.ts
+@@ -27,6 +27,7 @@ import type { Agent, AgentSpec, AgentStatus } from "@/api/domain/agents";
+ import type { AgentTemplate } from "@/api/domain/agentTemplates";
+ import type { EgressPolicy, EgressPolicySpec } from "@/api/domain/egressPolicies";
+ import type { SandboxTemplate } from "@/api/domain/sandboxTemplates";
++import { DESKTOP_ANNOTATION, type Sandbox } from "@/api/domain/sandboxes";
+ import type { BuiltinSkillsCatalog } from "@/api/runtimeConfig";
+ 
+ export const mockModels: ModelConfig[] = [
+@@ -1040,19 +1041,32 @@ function sandboxTemplate(
+   name: string,
+   refs: string[],
+   condition: { status: string; reason: string; message: string },
++  options: { ready?: boolean; annotations?: Record<string, string> } = {},
+ ): SandboxTemplate {
++  const ready = options.ready ?? true;
+   return {
+     ref: `${namespace}/${name}`,
+     namespace,
+     name,
+     resource: {
+-      metadata: { name, namespace, generation: 1 },
++      metadata: { name, namespace, generation: 1, ...(options.annotations ? { annotations: options.annotations } : {}) },
+       spec: { egressPolicyRefs: refs.map((ref) => ({ name: ref })) },
+-      status: { conditions: [{ type: "EgressPoliciesApplied", ...condition, observedGeneration: 1 }] },
++      status: {
++        conditions: [
++          // `sandbox_reconciler.go` sets both on every template, and Ready is
++          // independent of grant admission.
++          ready
++            ? { type: "Ready", status: "True", reason: "Prepared", message: "Sandbox runtime is prepared", observedGeneration: 1 }
++            : { type: "Ready", status: "False", reason: "Preparing", message: "Waiting for the prepared sandbox snapshot", observedGeneration: 1 },
++          { type: "EgressPoliciesApplied", ...condition, observedGeneration: 1 },
++        ],
++      },
+     },
+   };
+ }
+ 
++const GRANTS_APPLIED = { status: "True", reason: "Applied", message: "All egress grants are admitted" };
++
+ /** Only the fields the UI reads; a real SandboxTemplate also carries workload and substrate. */
+ export const mockSandboxTemplates: SandboxTemplate[] = [
+   sandboxTemplate("kagent", "python-sandbox", ["github-api", "retired-mirror"], {
+@@ -1065,4 +1079,76 @@ export const mockSandboxTemplates: SandboxTemplate[] = [
+     reason: "Applied",
+     message: "All egress grants are admitted",
+   }),
++  // The one whose image ships the desktop, which is what the annotation says.
++  sandboxTemplate("kagent", "desktop-sandbox", [], GRANTS_APPLIED, {
++    annotations: { [DESKTOP_ANNOTATION]: "true" },
++  }),
++  // Still preparing, so the "new sandbox" picker has something it must refuse.
++  sandboxTemplate("platform", "gpu-sandbox", [], GRANTS_APPLIED, { ready: false }),
++];
++
++const minutesFromNow = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
++
++/**
++ * Sandboxes, as `SandboxService` reports them: database rows, not custom resources.
++ *
++ * Dated relative to now rather than fixed, because the page shows time left: a
++ * fixture with a calendar date is an expired sandbox the day after it is written.
++ */
++export const mockSandboxes: Sandbox[] = [
++  {
++    // Ready, on the desktop-capable template: the row that offers a desktop.
++    id: "3d5f8a12-7c44-4e0b-9b1a-6f2e0c8d4a01",
++    name: "Browser scratch",
++    creator: MOCK_INSTANCE_CREATOR,
++    template: "kagent/desktop-sandbox",
++    state: "ready",
++    operation: "unspecified",
++    createdAt: minutesFromNow(-25),
++    expiresAt: minutesFromNow(35),
++  },
++  {
++    // Ready, but its template has no desktop: no button.
++    id: "8e1b2c34-5d6f-4a70-8b9c-0d1e2f3a4b02",
++    name: "",
++    creator: MOCK_INSTANCE_CREATOR,
++    template: "analytics/report-sandbox",
++    state: "ready",
++    operation: "unspecified",
++    createdAt: minutesFromNow(-90),
++    expiresAt: minutesFromNow(1350),
++  },
++  {
++    // Desktop-capable but not up yet: capable is not the same as openable.
++    id: "c47a9d50-2e3f-4b61-a7c8-9d0e1f2a3b03",
++    name: "Still starting",
++    creator: MOCK_INSTANCE_CREATOR,
++    template: "kagent/desktop-sandbox",
++    state: "creating",
++    operation: "create",
++    createdAt: minutesFromNow(-1),
++    expiresAt: minutesFromNow(59),
++  },
++  {
++    id: "f09b6e71-4a5c-4d82-b3e4-5f6a7b8c9d04",
++    name: "Out of capacity",
++    creator: MOCK_INSTANCE_CREATOR,
++    template: "kagent/python-sandbox",
++    state: "failed",
++    operation: "unspecified",
++    failure: { reason: "WorkerUnavailable", message: "No worker in pool kagent-default had capacity." },
++    createdAt: minutesFromNow(-200),
++    expiresAt: minutesFromNow(40),
++  },
++  {
++    // Somebody else's. The controller never lists it, and neither does the fake.
++    id: "a1c2e3f4-0b1d-4c2e-8f3a-4b5c6d7e8f05",
++    name: "Not yours",
++    creator: "bob@example.com",
++    template: "kagent/desktop-sandbox",
++    state: "ready",
++    operation: "unspecified",
++    createdAt: minutesFromNow(-10),
++    expiresAt: minutesFromNow(50),
++  },
+ ];
+diff --git a/ui/src/mocks/mockBackend.test.ts b/ui/src/mocks/mockBackend.test.ts
+index 56efadca..0c899e7a 100644
+--- a/ui/src/mocks/mockBackend.test.ts
++++ b/ui/src/mocks/mockBackend.test.ts
+@@ -22,6 +22,7 @@ import type { OperationId, OperationInput } from "@/api/operations";
+ import { setApiTransport } from "@/api/transport";
+ import { mockTransport } from "./transport";
+ import { MOCK_INSTANCE_CREATOR } from "./fixtures";
++import { canOpenDesktop } from "@/api/domain/sandboxes";
+ import { DISPOSABLE_CHECKPOINT, SEEDED_CHECKPOINT } from "./state";
+ 
+ beforeAll(() => setApiTransport(mockTransport));
+@@ -215,6 +216,17 @@ const INPUTS = {
+   "egressPolicies.delete": { namespace: "platform", name: "package-mirrors" },
+   "sandboxTemplates.list": {},
+ 
++  "sandboxes.list": {},
++  "sandboxes.get": { id: "3d5f8a12-7c44-4e0b-9b1a-6f2e0c8d4a01" },
++  "sandboxes.create": {
++    template: { namespace: "kagent", name: "desktop-sandbox" },
++    requestId: "swept-sandbox",
++    name: "Swept sandbox",
++  },
++  // One nothing else here reads: the sweep is concurrent.
++  "sandboxes.delete": { id: "f09b6e71-4a5c-4d82-b3e4-5f6a7b8c9d04" },
++  "sandboxes.startDesktop": { id: "3d5f8a12-7c44-4e0b-9b1a-6f2e0c8d4a01" },
++
+   "agentInstances.rename": {
+ 
+     id: "6f1c9d20-1b7a-4a1e-9a3f-2c0d8e5b1a44",
+@@ -360,6 +372,55 @@ describe("the fixture backend", () => {
+     expect(all.length).toBeGreaterThan(scoped.length);
+   });
+ 
++  describe("sandboxes", () => {
++    const READY_DESKTOP = "3d5f8a12-7c44-4e0b-9b1a-6f2e0c8d4a01";
++
++    it("lists only the caller's own", async () => {
++      const rows = await invoke("sandboxes.list", {});
++      expect(rows.length).toBeGreaterThan(0);
++      expect(rows.every((row) => row.creator === MOCK_INSTANCE_CREATOR)).toBe(true);
++    });
++
++    it("carries a ready sandbox whose template is annotated as desktop-capable", async () => {
++      const [sandbox, templates] = await Promise.all([
++        invoke("sandboxes.get", { id: READY_DESKTOP }),
++        invoke("sandboxTemplates.list", {}),
++      ]);
++      expect(sandbox.state).toBe("ready");
++      expect(canOpenDesktop(sandbox, templates)).toBe(true);
++      // And the gate is a gate: not every ready sandbox passes it.
++      const rows = await invoke("sandboxes.list", {});
++      expect(rows.some((row) => row.state === "ready" && !canOpenDesktop(row, templates))).toBe(true);
++    });
++
++    it("answers a retried create with the sandbox the first one made", async () => {
++      const input = { template: { namespace: "kagent", name: "desktop-sandbox" }, requestId: "retried-create" };
++      const first = await invoke("sandboxes.create", input);
++      const second = await invoke("sandboxes.create", input);
++      expect(second.id).toBe(first.id);
++    });
++
++    it("refuses a template that is not prepared", async () => {
++      await expect(
++        invoke("sandboxes.create", { template: { namespace: "platform", name: "gpu-sandbox" }, requestId: "unprepared" }),
++      ).rejects.toMatchObject({ code: "FailedPrecondition" });
++    });
++
++    /*
++     * The guest services learn which sandbox a call is for from metadata alone, so
++     * these two only come out differently if the header reached the fake.
++     */
++    it("starts the desktop in the sandbox named by the call's metadata", async () => {
++      await expect(invoke("sandboxes.startDesktop", { id: READY_DESKTOP })).resolves.toBeUndefined();
++      await expect(
++        invoke("sandboxes.startDesktop", { id: "a1c2e3f4-0b1d-4c2e-8f3a-4b5c6d7e8f05" }),
++      ).rejects.toMatchObject({ code: "NotFound" });
++      await expect(
++        invoke("sandboxes.startDesktop", { id: "c47a9d50-2e3f-4b61-a7c8-9d0e1f2a3b03" }),
++      ).rejects.toMatchObject({ code: "FailedPrecondition" });
++    });
++  });
++
+   describe("agent instance listing", () => {
+     it("lists other people's instances only when asked", async () => {
+       const mine = await invoke("agentInstances.list", {});
+diff --git a/ui/src/mocks/state.ts b/ui/src/mocks/state.ts
+index b1ac819b..97c16dfe 100644
+--- a/ui/src/mocks/state.ts
++++ b/ui/src/mocks/state.ts
+@@ -25,11 +25,13 @@ import type { Harness } from "@/api/domain/harnesses";
+ import type { AgentTemplate } from "@/api/domain/agentTemplates";
+ import type { Agent } from "@/api/domain/agents";
+ import type { EgressPolicy } from "@/api/domain/egressPolicies";
++import type { Sandbox } from "@/api/domain/sandboxes";
+ import {
+   mockAgentInstances,
+   mockAgentTemplates,
+   mockAgents,
+   mockEgressPolicies,
++  mockSandboxes,
+   mockHarnesses,
+   mockMcpServers,
+   mockModels,
+@@ -47,6 +49,7 @@ const created = {
+   agentTemplates: [] as AgentTemplate[],
+   harnesses: [] as Harness[],
+   egressPolicies: [] as EgressPolicy[],
++  sandboxes: [] as Sandbox[],
+ };
+ 
+ /** Refs deleted during this browsing session, so a delete is visible too. */
+@@ -522,3 +525,28 @@ export function deleteEgressPolicy(row: EgressPolicy): void {
+   created.egressPolicies = created.egressPolicies.filter((existing) => existing.ref !== row.ref);
+   markDeleted(egressKey(row));
+ }
++
++// ---------------------------------------------------------------------------
++// Sandboxes
++// ---------------------------------------------------------------------------
++
++const sandboxKey = (id: string) => `Sandbox:${id}`;
++
++/** Every creator's; the fake narrows to the caller the way the controller does. */
++export function allSandboxes(): Sandbox[] {
++  return dedupeByRef([...mockSandboxes, ...created.sandboxes], (row) => row.id).filter((row) =>
++    isLive(sandboxKey(row.id)),
++  );
++}
++
++export function saveSandbox(row: Sandbox): Sandbox {
++  const at = created.sandboxes.findIndex((existing) => existing.id === row.id);
++  if (at === -1) created.sandboxes.push(row);
++  else created.sandboxes[at] = row;
++  return row;
++}
++
++export function deleteSandbox(id: string): void {
++  created.sandboxes = created.sandboxes.filter((existing) => existing.id !== id);
++  markDeleted(sandboxKey(id));
++}
+diff --git a/ui/src/mocks/transport.ts b/ui/src/mocks/transport.ts
+index e0f0621e..282b89f2 100644
+--- a/ui/src/mocks/transport.ts
++++ b/ui/src/mocks/transport.ts
+@@ -90,6 +90,9 @@ import { ToolService } from "@/generated/kagent/api/v1/tools_pb";
+ import { PromptTemplateService } from "@/generated/kagent/api/v1/prompts_pb";
+ import { EgressPolicyService } from "@/generated/kagent/api/v1/egress_policies_pb";
+ import { SandboxTemplateService } from "@/generated/kagent/api/v1/sandbox_templates_pb";
++import { SandboxService, type SandboxSchema } from "@/generated/kagent/api/v1/sandboxes_pb";
++import { ProcessService, ProcessState } from "@/generated/ateenv/v1alpha/guest_pb";
++import { SANDBOX_ID_HEADER, type Sandbox } from "@/api/domain/sandboxes";
+ import {
+   destinationProblems,
+   specProblems,
+@@ -148,6 +151,9 @@ import {
+   allEgressPolicies,
+   saveEgressPolicy,
+   deleteEgressPolicy,
++  allSandboxes,
++  saveSandbox,
++  deleteSandbox,
+   allModels,
+   allPromptDetails,
+   allPromptSummaries,
+@@ -1881,3 +1887,146 @@ on(SandboxTemplateService.method.listSandboxTemplates, (input, call) => {
+       })),
+   };
+ });
++
++// ---------------------------------------------------------------------------
++// Sandboxes, and the guest process service the desktop is started through
++// ---------------------------------------------------------------------------
++
++function sandboxMessage(row: Sandbox): MessageInitShape<typeof SandboxSchema> {
++  return {
++    id: row.id,
++    creator: row.creator,
++    sandboxTemplate: row.template ? splitRef(row.template) : undefined,
++    state: PB_STATE_BY_NAME[row.state],
++    operation: PB_OPERATION_BY_NAME[row.operation],
++    failure: row.failure
++      ? { reason: row.failure.reason ?? "", message: row.failure.message ?? "" }
++      : undefined,
++    name: row.name,
++    createdAt: stamp(row.createdAt),
++    updatedAt: stamp(row.createdAt),
++    expiresAt: stamp(row.expiresAt),
++  };
++}
++
++/** The caller's own sandbox. Somebody else's is not found, as with a Session. */
++function sandboxFor(id: string, call: MockCall): Sandbox {
++  if (!UUID.test(id)) {
++    throw new ConnectError(`sandbox_id is invalid: "${id}" is not a UUID.`, Code.InvalidArgument);
++  }
++  const found =
++    call.scenario === "empty"
++      ? undefined
++      : allSandboxes().find((row) => row.id === id && row.creator === MOCK_INSTANCE_CREATOR);
++  if (!found) throw notFound(`Sandbox ${id}`);
++  return found;
++}
++
++on(SandboxService.method.listSandboxes, (input, call) => {
++  if (call.scenario === "empty") return { sandboxes: [], page: {} };
++  const template = input.sandboxTemplate
++    ? `${input.sandboxTemplate.namespace}/${input.sandboxTemplate.name}`
++    : "";
++  return {
++    sandboxes: allSandboxes()
++      .filter((row) => row.creator === MOCK_INSTANCE_CREATOR && (!template || row.template === template))
++      .map(sandboxMessage),
++    page: {},
++  };
++});
++
++on(SandboxService.method.getSandbox, (input, call) => ({
++  sandbox: sandboxMessage(sandboxFor(input.sandboxId, call)),
++}));
++
++/** `request_id` to sandbox id, so a retried create answers with the first one's sandbox. */
++const sandboxByRequest = new Map<string, string>();
++
++on(SandboxService.method.createSandbox, (input) => {
++  if (input.requestId === "" || input.requestId.length > 128) {
++    throw new ConnectError("request_id must be 1-128 characters", Code.InvalidArgument);
++  }
++  if (input.name.length > 200) {
++    throw new ConnectError("name must be at most 200 characters", Code.InvalidArgument);
++  }
++  const ref = `${input.sandboxTemplate?.namespace ?? ""}/${input.sandboxTemplate?.name ?? ""}`;
++  const template = mockSandboxTemplates.find((row) => row.ref === ref);
++  if (!template) throw notFound(`SandboxTemplate ${ref}`);
++  if (!template.resource.status?.conditions?.some((c) => c.type === "Ready" && c.status === "True")) {
++    throw new ConnectError(`SandboxTemplate ${ref} is not ready`, Code.FailedPrecondition);
++  }
++
++  const existing = allSandboxes().find((row) => row.id === sandboxByRequest.get(input.requestId));
++  if (existing) return { sandbox: sandboxMessage(existing) };
++
++  // Ready at once: creation runs inline on the controller, so the answer to a
++  // create is a sandbox that exists.
++  const now = Date.now();
++  const sandbox = saveSandbox({
++    id: randomId(),
++    name: input.name,
++    creator: MOCK_INSTANCE_CREATOR,
++    template: ref,
++    state: "ready",
++    operation: "unspecified",
++    createdAt: new Date(now).toISOString(),
++    expiresAt: new Date(now + 60 * 60_000).toISOString(),
++  });
++  sandboxByRequest.set(input.requestId, sandbox.id);
++  return { sandbox: sandboxMessage(sandbox) };
++});
++
++on(SandboxService.method.deleteSandbox, (input, call) => {
++  const sandbox = sandboxFor(input.sandboxId, call);
++  deleteSandbox(sandbox.id);
++  return { sandbox: sandboxMessage({ ...sandbox, state: "deleted" }) };
++});
++
++/**
++ * The sandbox a guest call is for, which travels as metadata and not in the request.
++ *
++ * Refused without it, as the apiserver refuses it: a fake that answered anyway would
++ * let the header go missing in the client and nothing here would notice.
++ */
++function guestSandbox(call: MockCall): Sandbox {
++  const id = call.headers[SANDBOX_ID_HEADER];
++  if (!id) throw new ConnectError(`${SANDBOX_ID_HEADER} metadata is required`, Code.InvalidArgument);
++  const sandbox = sandboxFor(id, call);
++  if (sandbox.state !== "ready") {
++    throw new ConnectError(`Sandbox ${id} is not ready`, Code.FailedPrecondition);
++  }
++  return sandbox;
++}
++
++/** Started processes by id, each with the sandbox it runs in. */
++const mockProcesses = new Map<string, { sandboxId: string; command: string[]; polls: number }>();
++
++/*
++ * Only the lifecycle is faked. Nothing runs, and in particular no desktop starts:
++ * the VNC relay is a WebSocket the fixtures do not serve, and the desktop page says
++ * so itself rather than relying on this to fail.
++ */
++on(ProcessService.method.startProcess, (input, call) => {
++  const sandbox = guestSandbox(call);
++  if (input.command.length === 0) throw new ConnectError("command is required", Code.InvalidArgument);
++  const processId = randomId();
++  mockProcesses.set(processId, { sandboxId: sandbox.id, command: input.command, polls: 0 });
++  return { processId, command: input.command, pid: 4242, state: ProcessState.RUNNING };
++});
++
++on(ProcessService.method.getProcess, (input, call) => {
++  const sandbox = guestSandbox(call);
++  const started = mockProcesses.get(input.processId);
++  if (!started || started.sandboxId !== sandbox.id) throw notFound(`process ${input.processId}`);
++  // Running on the first look and exited on the second, so a caller that reads the
++  // state once and assumes is caught.
++  started.polls += 1;
++  const exited = started.polls > 1;
++  return {
++    processId: input.processId,
++    command: started.command,
++    pid: 4242,
++    state: exited ? ProcessState.EXITED : ProcessState.RUNNING,
++    exitCode: 0,
++  };
++});
+diff --git a/ui/src/pages/sandboxes/NewSandboxDialog.tsx b/ui/src/pages/sandboxes/NewSandboxDialog.tsx
+new file mode 100644
+index 00000000..87c9b463
+--- /dev/null
++++ b/ui/src/pages/sandboxes/NewSandboxDialog.tsx
+@@ -0,0 +1,152 @@
++import { useMemo, useRef, useState } from "react";
++import { Input, Modal, Select, Tag } from "antd";
++import { SubmitError } from "@/components/common/SubmitError";
++import { ReadError } from "@/components/common/ReadError";
++import { FormField } from "@/components/form/FormField";
++import { toastSuccess } from "@/components/form/saveToast";
++import { useSubmitValidation } from "@/components/form/useSubmitValidation";
++import {
++  apiClient,
++  isDesktopCapable,
++  isSandboxTemplateReady,
++  parseRef,
++  sandboxLabel,
++  useInvalidateSandboxes,
++  useSandboxTemplates,
++} from "@/api";
++import { randomId } from "@/api/randomId";
++
++/** `CreateSandboxRequest.name` is capped at 200 by the proto's own validation. */
++const MAX_SANDBOX_NAME_LENGTH = 200;
++
++/**
++ * Creates a sandbox from a prepared template.
++ *
++ * ## The request id
++ *
++ * The controller treats `request_id` as the identity of a create: a retry with the
++ * same id and the same input answers with the sandbox the first attempt made, and
++ * the same id with different input is refused. So the id is kept for as long as
++ * what is being asked for stays the same — "Try again" after a timeout cannot make a
++ * second sandbox — and replaced the moment the template or the name changes.
++ */
++export function NewSandboxDialog({ onClose }: { onClose: () => void }) {
++  // Every namespace the caller may read: a sandbox is not namespaced, only its template is.
++  const templates = useSandboxTemplates();
++  const invalidateSandboxes = useInvalidateSandboxes();
++
++  const [templateRef, setTemplateRef] = useState<string>();
++  const [name, setName] = useState("");
++  const [isCreating, setCreating] = useState(false);
++  const [failure, setFailure] = useState<unknown>();
++  const request = useRef<{ input: string; id: string }>(undefined);
++
++  const options = useMemo(
++    () =>
++      (templates.data ?? []).map((template) => {
++        const ready = isSandboxTemplateReady(template);
++        return {
++          value: template.ref,
++          disabled: !ready,
++          label: (
++            <span data-testid={`sandbox-template-option-${template.name}`}>
++              {template.ref}
++              {isDesktopCapable(template) ? <Tag css={{ marginInlineStart: 8 }}>Desktop</Tag> : null}
++              {ready ? null : <Tag css={{ marginInlineStart: 8 }}>Not ready</Tag>}
++            </span>
++          ),
++        };
++      }),
++    [templates.data],
++  );
++
++  const validation = useSubmitValidation(
++    templateRef ? [] : [{ field: "template" as const, message: "Choose a sandbox template." }],
++  );
++
++  async function create() {
++    if (isCreating || !validation.attempt() || !templateRef) return;
++    const trimmed = name.trim();
++    const input = JSON.stringify([templateRef, trimmed]);
++    if (request.current?.input !== input) request.current = { input, id: randomId() };
++
++    setCreating(true);
++    setFailure(undefined);
++    try {
++      const sandbox = await apiClient.sandboxes.create({
++        template: parseRef(templateRef),
++        requestId: request.current.id,
++        name: trimmed || undefined,
++      });
++      // Swallowed for the reason `useDeleteConfirm` gives: a failed re-read after a
++      // successful create must not report the create as failed.
++      await invalidateSandboxes().catch(() => {});
++      onClose();
++      toastSuccess(`Created sandbox ${sandboxLabel(sandbox)}`);
++    } catch (cause: unknown) {
++      setFailure(cause);
++    } finally {
++      setCreating(false);
++    }
++  }
++
++  return (
++    <Modal
++      open
++      title="New sandbox"
++      okText="Create"
++      okButtonProps={{ loading: isCreating, "data-testid": "sandbox-create-submit" }}
++      cancelText="Cancel"
++      onOk={() => void create()}
++      onCancel={onClose}
++      destroyOnHidden
++    >
++      {templates.error ? (
++        <ReadError
++          resource="sandbox templates"
++          error={templates.error}
++          testId="sandbox-templates-error"
++          onRetry={templates.refresh}
++        />
++      ) : null}
++      <FormField
++        label="Sandbox template"
++        required
++        extra="Only a template the controller reports as Ready can start a sandbox."
++        {...validation.field("template")}
++      >
++        <Select
++          id="sandbox-template-field"
++          data-testid="sandbox-template-select"
++          css={{ width: "100%" }}
++          showSearch
++          optionFilterProp="value"
++          placeholder={templates.isEmpty ? "No sandbox templates exist" : "Choose a template"}
++          loading={templates.isLoading}
++          value={templateRef}
++          options={options}
++          onChange={(value: string) => setTemplateRef(value)}
++        />
++      </FormField>
++      <FormField label="Name" required={false}>
++        <Input
++          id="sandbox-name-field"
++          data-testid="sandbox-name-input"
++          value={name}
++          maxLength={MAX_SANDBOX_NAME_LENGTH}
++          placeholder="Unnamed"
++          onChange={(event) => setName(event.target.value)}
++          onPressEnter={() => void create()}
++        />
++      </FormField>
++      {failure !== undefined ? (
++        <SubmitError
++          error={failure}
++          what="sandbox"
++          onRetry={() => void create()}
++          data-testid="sandbox-create-error"
++        />
++      ) : null}
++    </Modal>
++  );
++}
+diff --git a/ui/src/pages/sandboxes/SandboxDesktopPage.tsx b/ui/src/pages/sandboxes/SandboxDesktopPage.tsx
+new file mode 100644
+index 00000000..6a5a0f0e
+--- /dev/null
++++ b/ui/src/pages/sandboxes/SandboxDesktopPage.tsx
+@@ -0,0 +1,101 @@
++import { Alert, Button, Space, Spin } from "antd";
++import { ArrowLeft } from "lucide-react";
++import { Link, useParams } from "react-router-dom";
++import { PageFrame } from "@/components/Structure/PageFrame";
++import { ReadError } from "@/components/common/ReadError";
++import { DesktopSession } from "@/components/sandbox-desktop/DesktopSession";
++import { stateAppearance } from "@/components/agent-instances/instanceLabels";
++import { paths } from "@/router/routes";
++import {
++  DESKTOP_ANNOTATION,
++  canOpenDesktop,
++  isMockMode,
++  sandboxLabel,
++  useSandbox,
++  useSandboxTemplates,
++  type Sandbox,
++  type SandboxTemplate,
++} from "@/api";
++
++/**
++ * Why this sandbox has no desktop to open, or undefined when it has one.
++ *
++ * The same gate the list applies before showing the button, restated here because a
++ * URL can be typed: arriving by address must not open what the list would not offer.
++ */
++function unavailableReason(sandbox: Sandbox, templates: readonly SandboxTemplate[]): string | undefined {
++  if (canOpenDesktop(sandbox, templates)) return undefined;
++  if (sandbox.state !== "ready") {
++    return `This sandbox is not running (${stateAppearance(sandbox.state).label.toLowerCase()}). A desktop can only be opened in a ready sandbox.`;
++  }
++  return `This sandbox's template${sandbox.template ? `, ${sandbox.template},` : ""} is not marked as having a desktop (annotation ${DESKTOP_ANNOTATION}: "true"), so there is none to open.`;
++}
++
++/** One sandbox's desktop, in the browser. */
++export function SandboxDesktopPage() {
++  const { id } = useParams();
++  const sandbox = useSandbox(id);
++  const templates = useSandboxTemplates();
++
++  const back = (
++    <Link to={paths.sandboxes}>
++      <Button icon={<ArrowLeft size={14} aria-hidden />} data-testid="sandbox-desktop-back">
++        Sandboxes
++      </Button>
++    </Link>
++  );
++
++  const error = sandbox.error ?? templates.error;
++  const title = sandbox.data ? `Desktop · ${sandboxLabel(sandbox.data)}` : "Desktop";
++
++  let body: React.ReactNode;
++  if (sandbox.error) {
++    body = <ReadError resource="this sandbox" error={sandbox.error} testId="sandbox-desktop-read-error" onRetry={sandbox.refresh} />;
++  } else if (templates.error) {
++    body = (
++      <ReadError
++        resource="sandbox templates"
++        error={templates.error}
++        title="Could not tell whether this sandbox has a desktop"
++        testId="sandbox-desktop-read-error"
++        onRetry={templates.refresh}
++      />
++    );
++  } else if (!sandbox.data || !templates.data) {
++    body = <Spin data-testid="sandbox-desktop-loading" />;
++  } else if (isMockMode) {
++    /*
++     * Said outright rather than left to fail. The fixtures would happily "start" the
++     * desktop — that is two faked RPCs — and the page would then sit on Connecting
++     * against a WebSocket nothing serves, which reads as a broken desktop rather than
++     * as no desktop.
++     */
++    body = (
++      <Alert
++        type="info"
++        showIcon
++        title="There is no desktop in mock mode"
++        description="This page is showing fixtures. A desktop is a live VNC session relayed from a real sandbox, and the mock backend has neither, so nothing is started and nothing is connected. Run against a cluster to use it."
++        data-testid="sandbox-desktop-mock"
++      />
++    );
++  } else {
++    const reason = unavailableReason(sandbox.data, templates.data);
++    body = reason ? (
++      <Alert type="warning" showIcon title="No desktop for this sandbox" description={reason} data-testid="sandbox-desktop-unavailable" />
++    ) : (
++      // Keyed by sandbox, so following a link to another one starts from scratch.
++      <DesktopSession key={sandbox.data.id} sandboxId={sandbox.data.id} />
++    );
++  }
++
++  return (
++    <PageFrame
++      title={title}
++      description={error ? undefined : "The sandbox's screen, relayed through the controller. It is scaled to fit this window."}
++      actions={<Space size={8}>{back}</Space>}
++    >
++      {body}
++    </PageFrame>
++  );
++}
+diff --git a/ui/src/pages/sandboxes/SandboxesPage.tsx b/ui/src/pages/sandboxes/SandboxesPage.tsx
+new file mode 100644
+index 00000000..d458d6c7
+--- /dev/null
++++ b/ui/src/pages/sandboxes/SandboxesPage.tsx
+@@ -0,0 +1,198 @@
++import { useMemo, useState } from "react";
++import { Button, Space, Table, Tooltip, Typography } from "antd";
++import type { ColumnsType } from "antd/es/table";
++import { Monitor, Plus } from "lucide-react";
++import { useTheme } from "@emotion/react";
++import { Link } from "react-router-dom";
++import { PageFrame } from "@/components/Structure/PageFrame";
++import { ReadError } from "@/components/common/ReadError";
++import { DeleteResourceButton } from "@/components/table/DeleteResourceButton";
++import { RefreshButton } from "@/components/table/RefreshButton";
++import { OperationTag, StateTag } from "@/components/agent-instances/InstanceTags";
++import { NOT_REPORTED, operationAppearance } from "@/components/agent-instances/instanceLabels";
++import { buildPath, paths } from "@/router/routes";
++import {
++  apiClient,
++  canOpenDesktop,
++  expiresIn,
++  sandboxLabel,
++  useInvalidateSandboxes,
++  useSandboxTemplates,
++  useSandboxes,
++  type Sandbox,
++} from "@/api";
++import { NewSandboxDialog } from "./NewSandboxDialog";
++
++const { Text } = Typography;
++
++/** Whether the operation in flight is the one the state is already named after. */
++function restatesState(sandbox: Sandbox): boolean {
++  return (
++    (sandbox.operation === "create" && sandbox.state === "creating") ||
++    (sandbox.operation === "delete" && sandbox.state === "deleting")
++  );
++}
++
++/**
++ * The caller's own sandboxes.
++ *
++ * `ListSandboxes` is scoped to whoever is asking — there is no "everyone's" to
++ * toggle — and the client follows its pages to the end, so the table is the whole
++ * of what the reader has and sorting it in the browser is truthful.
++ *
++ * ## Where the desktop button comes from
++ *
++ * A sandbox does not say whether it has a desktop; its template does, by
++ * annotation. So the button needs a second read — the templates — and is withheld
++ * until that read has answered: if the templates fail to load there are no buttons,
++ * and the page says why rather than leaving the reader to wonder where they went.
++ */
++export function SandboxesPage() {
++  const theme = useTheme();
++  const sandboxes = useSandboxes();
++  const templates = useSandboxTemplates();
++  const invalidateSandboxes = useInvalidateSandboxes();
++  const [isCreating, setCreating] = useState(false);
++
++  const { data, isLoading, error, isEmpty } = sandboxes;
++
++  const columns: ColumnsType<Sandbox> = useMemo(
++    () => [
++      {
++        title: "Name",
++        key: "name",
++        render: (_, row) => (
++          <Space orientation="vertical" size={0}>
++            <Text data-testid={`sandbox-name-${row.id}`}>{sandboxLabel(row)}</Text>
++            <Text css={{ color: theme.color.textMuted, fontFamily: theme.font.mono, fontSize: 12 }}>
++              {row.id}
++            </Text>
++          </Space>
++        ),
++      },
++      {
++        title: "Template",
++        key: "template",
++        render: (_, row) => (
++          <Text css={{ fontFamily: theme.font.mono, fontSize: 13 }}>{row.template ?? NOT_REPORTED}</Text>
++        ),
++      },
++      {
++        title: "State",
++        key: "state",
++        render: (_, row) => (
++          <Space size={4} wrap>
++            <StateTag state={row.state} testId={`sandbox-state-${row.id}`} />
++            {/* Only what is in flight, and only when the state does not already say
++                it: "none in progress" on every row is noise, and so is "Creating"
++                twice. */}
++            {operationAppearance(row.operation).inProgress && !restatesState(row) ? (
++              <OperationTag operation={row.operation} testId={`sandbox-operation-${row.id}`} />
++            ) : null}
++            {row.failure ? (
++              <Text
++                css={{ color: theme.color.dangerText, fontSize: 12 }}
++                data-testid={`sandbox-failure-${row.id}`}
++              >
++                {[row.failure.reason, row.failure.message].filter(Boolean).join(": ") ||
++                  "The controller recorded a failure without a reason."}
++              </Text>
++            ) : null}
++          </Space>
++        ),
++      },
++      {
++        title: "Expires",
++        key: "expires",
++        render: (_, row) => (
++          <Tooltip title={row.expiresAt || undefined}>
++            <span>{expiresIn(row.expiresAt, new Date()) ?? NOT_REPORTED}</span>
++          </Tooltip>
++        ),
++      },
++      {
++        title: "",
++        key: "actions",
++        align: "right",
++        render: (_, row) => (
++          <Space size={4}>
++            {canOpenDesktop(row, templates.data) ? (
++              <Link to={buildPath(paths.sandboxDesktop, { id: row.id })}>
++                <Button
++                  icon={<Monitor size={14} aria-hidden />}
++                  data-testid={`sandbox-open-desktop-${row.id}`}
++                >
++                  Open desktop
++                </Button>
++              </Link>
++            ) : null}
++            <DeleteResourceButton
++              kind="sandbox"
++              name={sandboxLabel(row)}
++              description="Everything in the sandbox is discarded, including files and running processes. This cannot be undone."
++              onDelete={() => apiClient.sandboxes.remove(row.id)}
++              onDeleted={invalidateSandboxes}
++            />
++          </Space>
++        ),
++      },
++    ],
++    [theme, templates.data, invalidateSandboxes],
++  );
++
++  return (
++    <PageFrame
++      title="Sandboxes"
++      description="Scratch environments you started from a sandbox template. Each one expires on its own."
++      actions={
++        <Space size={8}>
++          <Button
++            type="primary"
++            icon={<Plus size={14} />}
++            onClick={() => setCreating(true)}
++            data-testid="sandboxes-new"
++          >
++            New sandbox
++          </Button>
++          <RefreshButton onRefresh={invalidateSandboxes} what="Sandboxes" loading={isLoading} iconOnly />
++        </Space>
++      }
++    >
++      <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
++        {error ? (
++          <ReadError
++            resource="sandboxes"
++            error={error}
++            testId="sandboxes-error"
++            onRetry={sandboxes.refresh}
++          />
++        ) : null}
++        {templates.error && !error ? (
++          <ReadError
++            resource="sandbox templates"
++            error={templates.error}
++            type="warning"
++            title="Could not tell which sandboxes have a desktop"
++            description={`That is recorded on the sandbox template, and the templates could not be read: ${templates.error.message}`}
++            testId="sandbox-templates-error"
++            onRetry={templates.refresh}
++          />
++        ) : null}
++
++        <Table<Sandbox>
++          data-testid="sandboxes-table"
++          rowKey="id"
++          columns={columns}
++          // A failure has its own message above; an empty table beside it would
++          // claim "there are none", which is not what a failed read found.
++          dataSource={error ? [] : (data ?? [])}
++          loading={isLoading}
++          pagination={false}
++          locale={{ emptyText: isEmpty ? "No sandboxes yet. Start one from a sandbox template." : " " }}
++        />
++      </Space>
++
++      {isCreating ? <NewSandboxDialog onClose={() => setCreating(false)} /> : null}
++    </PageFrame>
++  );
++}
+diff --git a/ui/src/router/router.tsx b/ui/src/router/router.tsx
+index 6af5c6bd..ce270613 100644
+--- a/ui/src/router/router.tsx
++++ b/ui/src/router/router.tsx
+@@ -44,6 +44,8 @@ import { PromptNewPage } from "@/pages/PromptNewPage";
+ import { PromptDetailPage } from "@/pages/PromptDetailPage";
+ import { PromptEditPage } from "@/pages/PromptEditPage";
+ import { SubstratePage } from "@/pages/SubstratePage";
++import { SandboxesPage } from "@/pages/sandboxes/SandboxesPage";
++import { SandboxDesktopPage } from "@/pages/sandboxes/SandboxDesktopPage";
+ import { AppDetailPage } from "@/pages/AppDetailPage";
+ import { SharedAgentPage } from "@/pages/SharedAgentPage";
+ import { LoginPage } from "@/pages/LoginPage";
+@@ -109,6 +111,8 @@ const coreLayoutRoutes: (RouteObject & { key: string })[] = [
+   { key: "scheduledRun", path: paths.scheduledRun, element: <ScheduledRunPage /> },
+   { key: "scheduledRunEdit", path: paths.scheduledRunEdit, element: <ScheduledRunEditPage /> },
+   { key: "substrate", path: paths.substrate, element: <SubstratePage /> },
++  { key: "sandboxes", path: paths.sandboxes, element: <SandboxesPage /> },
++  { key: "sandboxDesktop", path: paths.sandboxDesktop, element: <SandboxDesktopPage /> },
+   { key: "appDetail", path: paths.appDetail, element: <AppDetailPage /> },
+   { key: "sharedAgent", path: paths.sharedAgent, element: <SharedAgentPage /> },
+ ];
+diff --git a/ui/src/router/routes.ts b/ui/src/router/routes.ts
+index 5fe7491e..00d7f41c 100644
+--- a/ui/src/router/routes.ts
++++ b/ui/src/router/routes.ts
+@@ -106,6 +106,9 @@ export const paths = {
+ 
+   substrate: "/substrate",
+ 
++  sandboxes: "/sandboxes",
++  sandboxDesktop: "/sandboxes/:id/desktop",
++
+   appDetail: "/apps/:appName",
+ 
+   /*
+diff --git a/ui/vite.config.ts b/ui/vite.config.ts
+index 34b70821..fa7c0408 100644
+--- a/ui/vite.config.ts
++++ b/ui/vite.config.ts
+@@ -27,7 +27,10 @@ function devProxy(mode: string) {
+     "http://127.0.0.1:8083";
+ 
+   return {
+-    "/api": { target, changeOrigin: true },
++    // `ws`, because a sandbox's desktop is a WebSocket under `/api`
++    // (`/api/sandboxes/<id>/vnc`). Without it the dev server accepts the upgrade
++    // request and never answers it.
++    "/api": { target, changeOrigin: true, ws: true },
+     "/a2a": { target, changeOrigin: true },
+   };
+ }
+diff --git a/ui/yarn.lock b/ui/yarn.lock
+index d57f5f47..a5972253 100644
+--- a/ui/yarn.lock
++++ b/ui/yarn.lock
+@@ -1047,6 +1047,13 @@ __metadata:
+   languageName: node
+   linkType: hard
+ 
++"@novnc/novnc@npm:1.7.0":
++  version: 1.7.0
++  resolution: "@novnc/novnc@npm:1.7.0"
++  checksum: 10c0/996cd58a9d911b4862b023e460905dcd57ea73a3686e90097768fa560da6876cbc9791bf34386b15a4182974f915c58ae76596602050f563ce3fe292b4449c99
++  languageName: node
++  linkType: hard
++
+ "@open-draft/deferred-promise@npm:^2.2.0":
+   version: 2.2.0
+   resolution: "@open-draft/deferred-promise@npm:2.2.0"
+@@ -2457,6 +2464,13 @@ __metadata:
+   languageName: node
+   linkType: hard
+ 
++"@types/novnc__novnc@npm:^1":
++  version: 1.7.0
++  resolution: "@types/novnc__novnc@npm:1.7.0"
++  checksum: 10c0/685d8359d81f599b51bb414721e370513349eaa1f11acfbbfa3c3a2df2e35d934f1a15867c5f2dae9036e4c538c3eb88e4065546e1c01ef8efc2631fdc868987
++  languageName: node
++  linkType: hard
++
+ "@types/parse-json@npm:^4.0.0":
+   version: 4.0.2
+   resolution: "@types/parse-json@npm:4.0.2"
+@@ -4614,12 +4628,14 @@ __metadata:
+     "@emotion/react": "npm:^11.14.0"
+     "@eslint/js": "npm:^10.0.1"
+     "@monaco-editor/react": "npm:^4.7.0"
++    "@novnc/novnc": "npm:1.7.0"
+     "@playwright/test": "npm:^1.65.0"
+     "@testing-library/dom": "npm:^10.4.2"
+     "@testing-library/jest-dom": "npm:^7.0.1"
+     "@testing-library/react": "npm:^16.3.3"
+     "@testing-library/user-event": "npm:^14.6.10"
+     "@types/node": "npm:^26.6.6"
++    "@types/novnc__novnc": "npm:^1"
+     "@types/react": "npm:^19.3.0"
+     "@types/react-dom": "npm:^19.3.0"
+     "@vitejs/plugin-react": "npm:^6.3.0"

@@ -1,0 +1,194 @@
+# Setup guide
+
+Recreates the lab from nothing. Every command here was run on 2026-12-03 on
+macOS (arm64) with Docker Desktop; the scripts are what produced the results in
+[findings.md](findings.md).
+
+## Prerequisites
+
+| Tool | Version used | Note |
+| --- | --- | --- |
+| Docker with Buildx | 29.5 | Give it at least 8 GB of memory |
+| kind | 0.33.0 | |
+| kubectl | 1.34 | |
+| helm | 3.19 | |
+| Go | 1.27 | Builds the CLI and runs the probe |
+| Node + Corepack | 24+ | Only for UI work outside Docker; the image build brings its own |
+| make, git, python3 | any | |
+
+No model provider key is needed. The installer insists on one, so the scripts
+pass a placeholder; sandboxes never call a model.
+
+## Settings
+
+`scripts/lab-env.sh` holds every setting. Override by exporting before you run a
+script.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `KAGENT_REPO` | `~/src/kagent-vnc-lab/kagent` | Patched kagent checkout |
+| `KIND_CLUSTER_NAME` | `kagent-vnc` | Kind cluster; the kubectl context is `kind-kagent-vnc` |
+| `LAB_UI_PORT` / `LAB_API_PORT` | `18080` / `18083` | Local ports for the UI and controller |
+| `DESKTOP_IMAGE_REPO` | `localhost:5001/kagent-lab/sandbox-desktop` | Where the desktop image is pushed |
+
+The scripts never change your current kubectl context. Every command names
+`kind-kagent-vnc` explicitly.
+
+## Phase 0: a patched kagent checkout
+
+```bash
+git clone https://github.com/kagent-dev/kagent.git ~/src/kagent-vnc-lab/kagent
+cd ~/src/kagent-vnc-lab/kagent
+git checkout a34958f3
+git apply <this-repo>/patches/kagent-sandbox-desktop.patch
+```
+
+`patches/controller-only.patch` and `patches/ui-only.patch` are the same change
+split in two, for reading.
+
+## Phase 1: cluster and base install
+
+```bash
+./scripts/01-cluster-and-install.sh
+```
+
+What it does, using kagent's own Makefile:
+
+1. `make create-kind-cluster` — a one-node Kind cluster on `kindest/node:v1.37.0`,
+   MetalLB, and a local registry at `localhost:5001` (reused if it exists).
+2. `make build` — builds the controller, UI, Go ADK, harness and **sandbox
+   guest** images from the checkout and pushes them to the local registry.
+3. `make kagent-cli-deploy` — builds the CLI and runs `kagent install`, which
+   installs the CRDs, the PodCertificate controller, a development PostgreSQL,
+   Substrate (`ate-system` namespace) and kagent (`kagent` namespace).
+4. **Sets `config.sandboxes.guestImage`.** The chart ships it empty, and no
+   SandboxTemplate can be prepared without it. The script reads the digest of
+   the guest image it just pushed and runs `helm upgrade --reuse-values`.
+
+Check:
+
+```bash
+kubectl --context kind-kagent-vnc -n kagent get pods,workerpool
+# controller, ui, tools, postgresql Running; workerpool kagent-default READY 1
+```
+
+Then, in a second terminal, hold the port-forwards open:
+
+```bash
+./scripts/02-port-forward.sh     # UI on :18080, controller on :18083
+```
+
+## Phase 2: the desktop tools image
+
+```bash
+./scripts/03-desktop-image.sh
+```
+
+Builds [`desktop-image/Dockerfile`](../desktop-image/Dockerfile) (Debian
+bookworm-slim, pinned by digest, about 250 MB), pushes it, writes the resulting
+digest into [`manifests/sandboxtemplate-desktop.yaml`](../manifests/sandboxtemplate-desktop.yaml),
+applies the template and waits for `Ready`.
+
+The image contains Xvfb, x11vnc, websockify + noVNC, fluxbox, xterm, x11-apps,
+Python 3 with Tk, git and curl. `WITH_FIREFOX=1 ./scripts/03-desktop-image.sh`
+adds Firefox ESR.
+
+Rules the image follows, because of how kagent runs it:
+
+- **It only supplies programs.** kagent replaces `ENTRYPOINT`/`CMD` with its
+  guest binary, so nothing in the image starts by itself.
+- **Everything is pre-installed.** A sandbox has no outbound network by default.
+- **It runs as UID 65532**, the same as kagent's guest image.
+- **Nothing durable outside `/data`.** `/data` is mounted over at runtime; the
+  desktop keeps its PID files and logs in `/tmp/desktop`.
+
+`Ready` means Substrate booted the template once and took its golden snapshot.
+That took under a minute here.
+
+## Phase 3: a sandbox with a running desktop
+
+```bash
+./scripts/04-sandbox.sh
+```
+
+Equivalent to:
+
+```bash
+kagent sandbox create desktop --request-id desktop-1 --name desktop-lab --ttl 8h
+kagent sandbox exec <id> -- /usr/local/bin/start-desktop.sh
+kagent sandbox exec <id> -- ss -ltn
+```
+
+Expected output of the last command:
+
+```
+LISTEN 0  0    0.0.0.0:6080   0.0.0.0:*     <- websockify
+LISTEN 0  0  127.0.0.1:5900   0.0.0.0:*     <- x11vnc
+LISTEN 0  0          *:80           *:*     <- kagent guest
+```
+
+(`Cannot open netlink socket: Protocol not supported` is gVisor declining one of
+`ss`'s queries; the listing is still correct.)
+
+[`start-desktop.sh`](../desktop-image/start-desktop.sh) is idempotent, detaches
+everything it starts, and returns once both ports are listening.
+
+## Phase 4: the controller relay
+
+The patched controller serves `GET /api/sandboxes/{id}/vnc`. Prove it with a
+WebSocket client that has no browser and no noVNC in it:
+
+```bash
+./scripts/05-probe.sh
+```
+
+```
+==> Through the UI's nginx (the path a browser takes)
+handshake: 101 Switching Protocols
+first frame: opcode=2 payload="RFB 003.008\n"
+OK: VNC server reached through the kagent controller
+```
+
+`RFB 003.008` is the greeting x11vnc sends, so that one line shows the whole
+chain is connected.
+
+## Phase 5: the UI
+
+Open <http://localhost:18080/sandboxes>.
+
+- **New sandbox** creates one from any Ready SandboxTemplate.
+- **Open desktop** appears for Ready sandboxes whose template carries the
+  annotation `kagent.dev/desktop: "true"`. It runs `start-desktop.sh` through
+  the process API, then connects noVNC. You do not need to have started the
+  desktop yourself.
+- The viewer has a status tag, Reconnect, Disconnect and a fullscreen toggle.
+
+![Sandboxes list](images/01-sandboxes-page.png)
+
+## Iterating on kagent code
+
+```bash
+./scripts/06-redeploy.sh         # rebuild controller + UI, restart both
+# then restart ./scripts/02-port-forward.sh
+```
+
+For UI-only work, `cd $KAGENT_REPO/ui && KAGENT_UI_DEV_CONTROLLER_URL=http://127.0.0.1:18083 yarn dev`
+proxies `/api` (including the WebSocket) to the port-forwarded controller.
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| SandboxTemplate never becomes Ready | `config.sandboxes.guestImage` is empty, or the image is not digest-pinned | `kubectl -n kagent get sandboxtemplate desktop -o yaml` and read the `Ready` condition |
+| Probe says `409` | Sandbox is suspended, still creating, or expired | `kagent sandbox get <id>`; resume or recreate |
+| Probe says `502`/`503` | Nothing is listening on 6080 | Run `start-desktop.sh` in the sandbox |
+| Probe says `404` | Not your sandbox (different `--user-id`) | Use the creating identity |
+| `connection refused` on 18080/18083 right after a rollout | The port-forward was bound to the old pod | Restart `02-port-forward.sh` |
+| Desktop logs | | `kagent sandbox exec <id> -- sh -c 'tail /tmp/desktop/*.log'` |
+| Relay logs | | `kubectl -n kagent logs deploy/kagent-controller \| grep desktop` |
+
+## Teardown
+
+```bash
+./scripts/99-teardown.sh         # deletes the Kind cluster; leaves the registry
+```

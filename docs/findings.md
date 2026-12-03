@@ -1,0 +1,125 @@
+# Findings
+
+## What was verified
+
+All on one machine (macOS arm64, Docker Desktop), Kind cluster `kagent-vnc`,
+kagent `a34958f3` plus the patch, Substrate v1.1.0-alpha1, gVisor sandbox class,
+on 2026-12-03.
+
+| # | Claim | How it was checked | Result |
+| --- | --- | --- | --- |
+| 1 | Cluster, Substrate and kagent install from source | `scripts/01-cluster-and-install.sh`; all pods Running, WorkerPool ready | Pass |
+| 2 | A sandbox runs commands | `kagent sandbox exec` running `id`, `uname`, `python3` | Pass (`4.19.0-gvisor`, uid 65532) |
+| 3 | The desktop stack runs under gVisor | `start-desktop.sh` via exec; `ps` shows Xvfb, fluxbox, xterm, x11vnc, websockify | Pass |
+| 4 | VNC ports listen in the sandbox | `ss -ltn` via exec: 5900 on loopback, 6080 on all interfaces | Pass |
+| 5 | A raw WebSocket client reaches VNC through the controller | `scripts/vnc-probe` (stdlib Go, no noVNC) reads `RFB 003.008` | Pass, via nginx and direct |
+| 6 | Plain GET is refused | `curl` without upgrade headers | `426` |
+| 7 | Another user cannot open the desktop | Upgrade request with a different `X-User-Id` | `404` |
+| 8 | A cross-site page cannot open the desktop | Upgrade request with a foreign `Origin` | `403` |
+| 9 | Suspended sandbox | Upgrade request while suspended | `409` |
+| 10 | Browser flow: create sandbox in UI → Open desktop → GUI | Chromium driven by Playwright; screenshots in `docs/images/` | Pass |
+| 11 | The UI starts the desktop itself | Opened the desktop of a sandbox created seconds earlier in the UI, never exec'd into | Pass |
+| 12 | Keyboard input reaches the sandbox | Typed `echo ... > /data/workspace/from-browser.txt` in the browser, read the file back with `kagent sandbox exec` | Pass |
+| 13 | The session outlives the router's 60 s request timeout | Left the viewer open; still `Connected` and updating after about 110 s | Pass |
+| 14 | Unit tests | `go test` for `sandboxdesktop`, `substrate`, `service/sandbox`, `api/...`; UI typecheck, lint, build, 1311 unit tests | Pass (see note) |
+
+Not verified:
+
+- **Sessions longer than a couple of minutes**, and behaviour at sandbox expiry
+  (the code sets a connection deadline at `expires_at`; it was not waited out).
+- **Any auth mode other than `insecure`.** The handler uses the same
+  authenticator as `/mcp`, but trusted-proxy and OIDC were not exercised.
+- **amd64, and the microVM sandbox class.**
+- **Firefox in the image** (`WITH_FIREFOX=1` builds; it was not run in a sandbox).
+- **Mouse input** beyond clicking to focus the terminal.
+- **Multiple controller replicas, router restarts, actor moving between workers.**
+- **The Vite dev server proxying the WebSocket to a live controller.** `ws: true`
+  was added to the dev proxy; only the nginx path was tested live.
+- kagent's E2E suite, `make -C go lint`, and `helm unittest` were not run.
+
+Note on UI unit tests: on Node 26 the suite needs
+`NODE_OPTIONS=--no-experimental-webstorage` or four suites fail on
+`window.localStorage`. Three of those four files are untouched by this change,
+so it looks like a Node 26 incompatibility rather than something this change
+introduced, but a clean tree was not tested to confirm that.
+
+## What was learned
+
+### The connectivity already existed
+
+The lab prompt assumed there was "no native port-forward for guest ports" and
+suggested building a tunnel out of the exec API. There is in fact a supported
+path: the Substrate router has a CONNECT listener (port 8444, `connect-tls`)
+whose stated purpose is reaching an actor port other than 80. The kagent
+controller already holds a client certificate that listener accepts (the
+router's `networkAuthorization` rule allows exactly
+`spiffe://cluster.local/ns/kagent/sa/kagent-controller`). So the whole backend
+is about 80 lines of dialing code plus a reverse-proxy handler.
+
+### The exec tunnel would not have worked
+
+The guest truncates each process's output at 10 MiB and kills processes after an
+hour. A tunnel built on `StreamProcessOutput` would die within seconds of real
+framebuffer traffic. See [architecture.md](architecture.md#why-a-connect-tunnel-and-not-the-process-api).
+
+### The router is agentgateway now, and WebSockets pass
+
+Substrate v1.1.0-alpha1 runs agentgateway as the router dataplane (v1.0.0 used
+Envoy). Its config terminates CONNECT on 8444 and routes the inner HTTP through
+the same `substrateIngress` policy as ordinary traffic. The policy has
+`requestTimeout: 60s`; an upgraded WebSocket was observed to live past that.
+
+### The CONNECT authority must be a plain host
+
+First attempt sent `CONNECT kagent/session-<id>:6080` and got
+`400 Bad Request` (`connect tunnel error: invalid URI` in the router log). The
+authority only carries the port; the actor is selected by the
+`ate-target-actor: <atespace>/<actor>` header. The fix was to send the actor name
+without its atespace as the host.
+
+### gVisor runs an X desktop without special handling
+
+Xvfb, x11vnc (with its default shared-memory use), fluxbox and websockify all
+started first try as an unprivileged user. Two cosmetic things showed up:
+`ss` prints a netlink warning, and fluxbox opens an error dialog unless a
+wallpaper setter (`hsetroot`) is installed.
+
+### The golden snapshot is not a problem for a desktop
+
+kagent snapshots the template with only its guest running, and the desktop is
+started afterwards by exec, so no X process is ever checkpointed or restored.
+(kagent's own setup script notes a Python runtime dying with SIGILL on snapshot
+restore on arm64; this design never restores GUI processes.)
+
+### A fresh install cannot prepare sandboxes until the guest image is set
+
+`config.sandboxes.guestImage` is empty in the chart's defaults. `make build`
+builds and pushes the guest image, but nothing wires its digest into the
+install. `scripts/01-cluster-and-install.sh` does that.
+
+### Port-forwards die on every rollout
+
+`kubectl port-forward svc/...` binds to one pod. After a controller rollout the
+first symptom was `unexpected EOF` from the probe, which looked like a relay bug
+and was not.
+
+## Known limitations
+
+| Limitation | Why | What it would take |
+| --- | --- | --- |
+| No VNC password; `x11vnc -nopw` | Lab. The only route to 6080 is through the controller, which checks ownership | Keep it that way, or generate a per-sandbox password the controller injects |
+| kagent runs in `insecure` auth mode | Default of the dev install: identity is a header or `admin@kagent.dev` | Test with trusted-proxy/OIDC before any shared use |
+| Bearer-token UIs cannot authenticate | Browsers cannot set headers on a WebSocket; only cookies and the URL are available | A short-lived, single-use ticket: the UI fetches it over gRPC and passes it in the WebSocket URL |
+| Suspend/resume stops the desktop | Sandbox snapshots are volumes-only; resume starts a fresh guest. Verified: `/data` persisted, `/tmp` and all processes did not, relay returned `503` until the desktop was restarted | Nothing in the relay; the UI re-runs the start script on open. Unsaved GUI state is lost by design |
+| The viewer drops when the sandbox is suspended or expires | The actor is gone | Show the sandbox state next to the viewer and offer Resume |
+| Desktop processes may hit the guest's limits | The start script detaches them, but the guest's process timeout (1 h default) and 10-process cap apply to tracked processes | Verify over a multi-hour session; if needed, have the guest exempt detached daemons |
+| CONNECT port 8444 is hard-coded | No config field; it is derived from `substrate.routerUrl`'s host | Add `substrate.routerConnectUrl` to the config proto and Helm values |
+| Desktop port 6080 and path `/websockify` are fixed | Deliberate, to avoid a general port proxy | A typed `spec.desktop.port` on SandboxTemplate if images need to differ |
+| Desktop capability is an annotation | Avoided a CRD change for the lab | A typed field (kagent's guide prefers typed fields for user-facing behaviour) |
+| Origin check compares hostnames only | nginx forwards `Host` without the port | Forward the full host, or compare against a configured public origin |
+| Fixed 1280x800, scaled client-side | x11vnc does not resize the X screen on request | TigerVNC (`Xvnc`) supports remote resize; then set `resizeSession` in noVNC |
+| No clipboard sync, no audio, no file drag-and-drop | Not built | noVNC has clipboard events; files can use the existing upload API |
+| One relay hop per viewer through the controller | Simple and keeps the controller as broker | Fine for a few sessions; for many, relay from a gateway instead of the API server |
+| No session metrics, tracing or audit log | The handler deliberately skips the request span (sessions are long) | Log open/close with user, sandbox and byte counts |
+| No sandbox egress | kagent default. A browser in the desktop cannot reach the internet | Attach an `EgressPolicy` via `spec.egressPolicyRefs` |
+| Software rendering only | No GPU in the sandbox | Out of scope |

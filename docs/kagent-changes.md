@@ -1,0 +1,67 @@
+# kagent changes (PR-style description)
+
+Base: `kagent-dev/kagent` `main` at `a34958f3`. Full diff:
+[`patches/kagent-sandbox-desktop.patch`](../patches/kagent-sandbox-desktop.patch)
+(34 files, +2299/−10, most of it UI, fixtures and `yarn.lock`). The patch is not
+committed or pushed anywhere; it exists only in this repository.
+
+## feat(sandbox): relay a sandbox desktop to the browser over WebSocket
+
+### Summary
+
+Adds `GET /api/sandboxes/{id}/vnc`, a WebSocket endpoint on the controller that
+relays to port 6080 inside a standalone sandbox through the Substrate router's
+CONNECT listener, and a Sandboxes page in the UI with an embedded noVNC viewer.
+
+No change to CRDs, protobuf, SQL, Helm templates, nginx config, the sandbox
+guest, or Substrate.
+
+### Controller (`go/`: 4 existing files touched, 4 new files)
+
+| File | Change |
+| --- | --- |
+| `core/internal/substrate/router.go` | New `ActorPortDialer`: dials `<router host>:8444` with the same CA and client certificate as `RouterTransport`, sends `CONNECT <actor>:<port>` with the caller's headers, and returns the tunnel as a `net.Conn`. Refuses a non-https router URL. |
+| `core/internal/substrate/router_connect_test.go` | New. The handshake sends the route and passes later bytes both ways (including bytes that arrive with the response); a refused CONNECT is an error. |
+| `core/internal/service/sandbox/guest.go` | Refactor only: `GuestDialer.headers` and `Service.guestTarget` are extracted from `context` and `guestAccess` so the gRPC path and the desktop path share one authorization and one routing-header builder. `GuestDialer` also holds an `ActorPortDialer`. |
+| `core/internal/service/sandbox/desktop.go` | New `Service.DialDesktop(ctx, sandboxID)`: requires `update` on the sandbox (same as `StartProcess`), requires `READY` and unexpired, dials the fixed `DesktopPort = 6080`, and sets the connection deadline to the sandbox's expiry. |
+| `core/internal/sandboxdesktop/handler.go` | New package. Authenticates with the shared `AuthnMiddleware`; answers a non-upgrade request with `426`; rejects a foreign `Origin` with `403`; maps service errors to HTTP statuses; then reverse-proxies one request over the tunnel to `/websockify`, forwarding only the WebSocket handshake headers. |
+| `core/internal/sandboxdesktop/handler_test.go` | New. Bytes relay both ways and the caller's `Authorization`/`Cookie` do not reach the sandbox; plain GET gets `426` without dialing; cross-site origin gets `403` without dialing; a service denial is returned as `403`. |
+| `core/pkg/app/app.go` | Registers the route on the existing HTTP mux (two lines). |
+| `api/v1alpha3/sandboxtemplate_types.go` | Adds the constant `SandboxTemplateDesktopAnnotation = "kagent.dev/desktop"`. No schema change. |
+
+Status codes: `101` on success; `400` bad id; `401`; `403` denied or foreign
+origin; `404` not the caller's sandbox; `409` not ready, suspended or expired;
+`426` not a WebSocket request; `502`/`503` nothing answering on the desktop port.
+
+### UI (`ui/`)
+
+| Area | Change |
+| --- | --- |
+| Dependency | `@novnc/novnc` 1.7.0 (pinned) and `@types/novnc__novnc`. noVNC is lazy-loaded into its own chunk (about 57 kB gzipped), not the main bundle. |
+| API layer | Five operations following the existing registry: `sandboxes.list`, `.get`, `.create`, `.delete`, `.startDesktop`. `startDesktop` calls `ProcessService.StartProcess` with `/usr/local/bin/start-desktop.sh` and polls `GetProcess` until exit, sending the `kagent-sandbox-id` metadata header on each call. |
+| `src/api/sandboxDesktopUrl.ts` | Builds the `ws:`/`wss:` URL from the API base, so a re-pointed API or a UI base path moves the desktop with it. |
+| `src/pages/sandboxes/` | `SandboxesPage` (list, state, expiry, delete), `NewSandboxDialog` (Ready templates only, stable request id across retries), `SandboxDesktopPage`. |
+| `src/components/sandbox-desktop/` | `DesktopViewer` (the only noVNC importer; `scaleViewport` on, `resizeSession` off, disconnects on unmount) and `DesktopSession` (start, connect, status, Reconnect, Disconnect, fullscreen, 20 s connect timeout). |
+| Routing and nav | `/sandboxes` and `/sandboxes/:id/desktop`; a "Sandboxes" nav entry. |
+| Feature gate | "Open desktop" is offered only for a `READY` sandbox whose template has `kagent.dev/desktop: "true"`. The desktop page re-checks this for typed URLs. |
+| Mock mode | Fakes and fixtures for the new operations, and the desktop page states that there is no desktop in mock mode rather than pretending. |
+| `vite.config.ts` | `ws: true` on the dev server's `/api` proxy. |
+
+### Test plan
+
+- [x] `go test ./core/internal/sandboxdesktop/ ./core/internal/substrate/ ./core/internal/service/sandbox/ ./api/...`
+- [x] `go vet` on the changed packages
+- [x] `yarn typecheck`, `yarn lint` (0 errors), `yarn build`
+- [x] `yarn test` (1311 tests; needs `NODE_OPTIONS=--no-experimental-webstorage` on Node 26)
+- [x] Manual, on Kind: raw WebSocket probe through nginx and direct; 426/403/404/409 cases; browser create → Open desktop → type into xterm
+- [ ] `make -C go lint`, `make -C go e2e`, `make helm-test` (not run)
+- [ ] Auth modes other than `insecure` (not run)
+
+### Reviewer notes
+
+- The route is plain HTTP on the mux, not a gRPC method, so it has no entry in
+  `DefaultMethodPolicies`. Its access rule is `Service.DialDesktop`.
+- The handler is intentionally not wrapped in `otelhttp`: a session lasts as long
+  as the sandbox.
+- Port 8444 is a constant derived from `substrate.routerUrl`.
+- See [upstreaming.md](upstreaming.md) for what a real PR would still need.

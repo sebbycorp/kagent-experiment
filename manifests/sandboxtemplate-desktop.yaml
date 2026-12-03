@@ -1,0 +1,23 @@
+# A SandboxTemplate whose tools image carries a desktop.
+#
+# The image must be pinned by digest: kagent rejects tags. `scripts/03-desktop-image.sh`
+# builds the image and rewrites the digest below.
+apiVersion: api.kagent.dev/v1alpha3
+kind: SandboxTemplate
+metadata:
+  name: desktop
+  namespace: kagent
+  annotations:
+    # Tells the UI to offer "Open desktop" for sandboxes created from this template.
+    kagent.dev/desktop: "true"
+spec:
+  workload:
+    image: localhost:5001/kagent-lab/sandbox-desktop@sha256:af41686dba11c38a412b8072b5fc6bde22ca3cb859847c49da880ba7202633fb
+  env:
+    - name: LANG
+      value: C.UTF-8
+  substrate:
+    workerPoolRef:
+      name: kagent-default
+    snapshotPolicy:
+      location: s3://ate-snapshots/kagent
