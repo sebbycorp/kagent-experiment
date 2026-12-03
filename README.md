@@ -52,6 +52,7 @@ Details and the reasoning behind each choice: [docs/architecture.md](docs/archit
 | [`docs/setup-guide.md`](docs/setup-guide.md) | Recreate the lab from nothing, step by step |
 | [`docs/agent-access.md`](docs/agent-access.md) | How an agent sees and drives the desktop, and which harness can |
 | [`docs/findings.md`](docs/findings.md) | What was verified, what was learned, known limitations |
+| [`docs/security.md`](docs/security.md) | Security review: what is open, accepted and mitigated |
 | [`docs/kagent-changes.md`](docs/kagent-changes.md) | PR-style description of the controller and UI changes |
 | [`docs/upstreaming.md`](docs/upstreaming.md) | What it would take to land this in kagent |
 | [`patches/`](patches) | The kagent changes as patches against `a34958f3` |
