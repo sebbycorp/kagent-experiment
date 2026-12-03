@@ -20,9 +20,10 @@ Status is one of: **open**, **accepted** (a deliberate lab choice), or
 
 | # | Concern | Why it matters | Status |
 | --- | --- | --- | --- |
-| 5 | The sandbox can set cookies on the kagent site | The relay passes the sandbox's WebSocket handshake response headers to the browser unfiltered, so a process in the sandbox could plant cookies on the kagent origin | Open. Allow only WebSocket headers back |
+| 5 | The sandbox could set cookies on the kagent site | The relay passed the sandbox's WebSocket handshake response headers to the browser unfiltered | Mitigated: only WebSocket headers of a 101 response are returned; any other answer becomes a 502 with none of the sandbox's headers or body |
 | 6 | The sandbox can write to the user's clipboard | Copy-out happens automatically when something is copied in the desktop, so untrusted code could swap in a command for the user to paste | Open. Write only on a click |
-| 7 | The origin check ignores ports | Another web app on the same hostname and a different port could open the desktop | Open. Compare against a configured origin |
+| 7 | The origin check ignored ports | Another web app on the same hostname and a different port could open the desktop | Mitigated: host and port are compared with the Host the browser sent, which nginx forwards. Scheme is not compared, and there is no configured public origin |
+| 16 | An agent could replay another caller's sandbox create request | A request ID is scoped to the owner, not to an agent, so a replay returned the first caller's sandbox without checking agent access | Mitigated: a replay that does not admit the calling agent is an idempotency conflict |
 | 8 | A desktop session outlives the login | Once connected it stays open until the sandbox expires, even after logout or loss of access. No audit log, no connection limit | Open |
 | 9 | The take-over lock could be bypassed by chaining commands | `xdotool search ... type ...` passed a first-word check | Mitigated: the wrapper now rejects input subcommands anywhere, script files and stdin |
 

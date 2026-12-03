@@ -44,6 +44,9 @@ on 2026-12-03.
 | 35 | The access option in the UI | Created a sandbox restricted to one agent from the dialog; the table showed "1 agent" | Pass |
 | 36 | The example agent YAML works | Applied `manifests/agent-example.yaml`, created a sandbox restricted to it with `--agent`, and the agent started the desktop and read the screen | Pass |
 | 37 | An agent can be made desktop-capable in the UI | Created an agent in the New agent form (`codex-default`, an existing desktop-capable template); it created and used its own private desktop | Pass |
+| 38 | The origin check compares host and port | Upgrade requests through the UI: matching origin 101, same host on another port 403, another site 403 | Pass |
+| 39 | An agent cannot replay a create request to obtain a private sandbox | The owner created a private sandbox; an agent repeated the identical request with the same request ID and got nothing, and could not list it | Pass |
+| 40 | The viewer still connects after the header filtering | Opened the desktop in Chromium through the UI; connected, and no cookies were set on the origin | Pass |
 | 14 | Unit tests | `go test` for `sandboxdesktop`, `substrate`, `service/sandbox`, `api/...`; UI typecheck, lint, build, 1311 unit tests | Pass (see note) |
 
 Not verified:
@@ -180,6 +183,15 @@ A refused `get_sandbox` came back to the agent as an object with empty fields,
 and a refused `list_sandboxes` as an empty list, rather than as an error. That
 is how the existing MCP tools report failures; it is harmless here but it made
 the first probe confusing.
+
+### A commit changes the image version
+
+kagent derives an image's version from git. Committing the lab's changes moved
+the version, so a rebuilt controller was pushed under a new tag the cluster was
+not running, and the fix appeared not to work. Pointing the cluster at the new
+tag failed too: the controller refuses to start when its version differs from
+the installed harness images. `06-redeploy.sh` now builds under the version the
+cluster already runs.
 
 ### The golden snapshot is not a problem for a desktop
 

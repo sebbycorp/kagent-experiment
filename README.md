@@ -133,11 +133,11 @@ is in **[docs/architecture.md](docs/architecture.md)**.
 | kagent UI | A Sandboxes page; the desktop viewer; the chat side panel; the agent access option |
 | kagent API | One new message and two fields for sandbox agent access (additive) |
 | This repository | The desktop image, the `SandboxTemplate`, `EgressPolicy`, MCP server entry and agent, and the scripts |
-| Not changed | Substrate, the sandbox guest, CRDs, the database schema, Helm templates, nginx |
+| Not changed | Substrate, the sandbox guest, CRDs, the database schema |
 
 The kagent changes are on the branch
 [`feat/sandbox-desktop-vnc`](https://github.com/sebbycorp/kagent/tree/feat/sandbox-desktop-vnc)
-of a fork, as one signed-off commit on top of `a34958f3`, and as patches in
+of a fork, as signed-off commits on top of `a34958f3`, and as patches in
 [`patches/`](patches). No pull request has been opened against kagent.
 
 ## Documentation

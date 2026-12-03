@@ -6,8 +6,13 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lab-env.sh"
 cd "$KAGENT_REPO"
 
-step "Build controller and UI"
-make build-controller build-ui KIND_CLUSTER_NAME="$KIND_CLUSTER_NAME"
+# Build under the version the cluster already runs. kagent derives an image's
+# version from git, so a new commit changes it; a controller whose version
+# differs from the installed harness images refuses to start.
+version="$(k -n kagent get deploy kagent-controller -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*://')"
+
+step "Build controller and UI as $version"
+make build-controller build-ui KIND_CLUSTER_NAME="$KIND_CLUSTER_NAME" VERSION="$version"
 
 step "Restart"
 k -n kagent rollout restart deploy/kagent-controller deploy/kagent-ui

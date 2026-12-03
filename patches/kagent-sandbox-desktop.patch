@@ -782,16 +782,17 @@ index c922b775..e1ec01c7 100644
  		} {
 diff --git a/go/core/internal/sandboxdesktop/handler.go b/go/core/internal/sandboxdesktop/handler.go
 new file mode 100644
-index 00000000..9d1c86ab
+index 00000000..4a377919
 --- /dev/null
 +++ b/go/core/internal/sandboxdesktop/handler.go
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,188 @@
 +// Package sandboxdesktop relays a browser's VNC WebSocket to the desktop
 +// running inside a standalone sandbox.
 +package sandboxdesktop
 +
 +import (
 +	"context"
++	"errors"
 +	"net"
 +	"net/http"
 +	"net/http/httputil"
@@ -814,6 +815,20 @@ index 00000000..9d1c86ab
 +type Dialer interface {
 +	DialDesktop(ctx context.Context, sandboxID string) (net.Conn, error)
 +}
++
++// returnedHeaders are the only response headers the browser receives from the
++// sandbox. The workload is untrusted and answers on this application's origin,
++// so it must not be able to set cookies or any other header there.
++var returnedHeaders = []string{
++	"Connection",
++	"Upgrade",
++	"Sec-WebSocket-Accept",
++	"Sec-WebSocket-Protocol",
++	"Sec-WebSocket-Extensions",
++}
++
++// errNotUpgraded is a sandbox answer that is not a WebSocket upgrade.
++var errNotUpgraded = errors.New("sandbox desktop did not upgrade the connection")
 +
 +// forwardedHeaders are the only request headers the sandbox receives. The
 +// workload is untrusted, so the caller's credentials and cookies stop here.
@@ -870,6 +885,21 @@ index 00000000..9d1c86ab
 +			DialContext:       func(context.Context, string, string) (net.Conn, error) { return conn, nil },
 +			DisableKeepAlives: true,
 +		},
++		// Only an upgrade is passed on, with allowlisted headers. Anything else
++		// the sandbox says, body included, is replaced by the error below.
++		ModifyResponse: func(response *http.Response) error {
++			if response.StatusCode != http.StatusSwitchingProtocols {
++				return errNotUpgraded
++			}
++			header := http.Header{}
++			for _, name := range returnedHeaders {
++				if values := response.Header.Values(name); len(values) > 0 {
++					header[http.CanonicalHeaderKey(name)] = values
++				}
++			}
++			response.Header = header
++			return nil
++		},
 +		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 +			logging.FromContext(r.Context()).WarnContext(r.Context(), "sandbox desktop relay failed", "error", err)
 +			http.Error(w, "The sandbox desktop did not answer; start it in the sandbox first", http.StatusBadGateway)
@@ -893,22 +923,37 @@ index 00000000..9d1c86ab
 +}
 +
 +// sameOrigin accepts a request with no Origin, which is not a browser, and one
-+// whose Origin names the host the request was sent to. Ports are not compared:
-+// the UI's nginx forwards the host without one.
++// whose Origin names the host and port the browser sent the request to. Behind
++// the UI's nginx that is X-Forwarded-Host, which carries the browser's own Host
++// header; reaching the controller directly it is the request's Host. A browser
++// cannot set either on a WebSocket, so a page on another origin cannot match.
 +func sameOrigin(r *http.Request) bool {
 +	origin := r.Header.Get("Origin")
 +	if origin == "" {
 +		return true
 +	}
 +	parsed, err := url.Parse(origin)
-+	if err != nil || parsed.Hostname() == "" {
++	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 +		return false
 +	}
-+	host := r.Host
-+	if name, _, err := net.SplitHostPort(host); err == nil {
-+		host = name
++	target := r.Host
++	if forwarded := r.Header.Get("X-Forwarded-Host"); forwarded != "" {
++		target = forwarded
 +	}
-+	return strings.EqualFold(parsed.Hostname(), strings.Trim(host, "[]"))
++	return strings.EqualFold(hostPort(parsed.Host, parsed.Scheme), hostPort(target, parsed.Scheme))
++}
++
++// hostPort returns host with an explicit port, using the scheme's default when
++// none is given, so "example.com" and "example.com:443" compare equal for https.
++func hostPort(host, scheme string) string {
++	if _, _, err := net.SplitHostPort(host); err == nil {
++		return host
++	}
++	port := "80"
++	if scheme == "https" {
++		port = "443"
++	}
++	return net.JoinHostPort(strings.Trim(host, "[]"), port)
 +}
 +
 +func statusOf(err error) int {
@@ -931,10 +976,10 @@ index 00000000..9d1c86ab
 +}
 diff --git a/go/core/internal/sandboxdesktop/handler_test.go b/go/core/internal/sandboxdesktop/handler_test.go
 new file mode 100644
-index 00000000..aa138aae
+index 00000000..61bf44e8
 --- /dev/null
 +++ b/go/core/internal/sandboxdesktop/handler_test.go
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,269 @@
 +package sandboxdesktop
 +
 +import (
@@ -945,6 +990,7 @@ index 00000000..aa138aae
 +	"net/http"
 +	"net/http/httptest"
 +	"net/url"
++	"strings"
 +	"testing"
 +
 +	authimpl "github.com/kagent-dev/kagent/go/core/internal/httpserver/auth"
@@ -1026,6 +1072,87 @@ index 00000000..aa138aae
 +	})
 +}
 +
++func TestDesktopRelayDoesNotTrustTheSandbox(t *testing.T) {
++	t.Run("Given a sandbox that sets a cookie on the upgrade, when a client opens the VNC WebSocket, assert that the upgrade succeeds without the cookie", func(t *testing.T) {
++		fixture := newFixture(t)
++		*fixture.desktopAnswer = "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Protocol: binary\r\nSet-Cookie: session=planted; Path=/\r\nX-Injected: yes\r\n\r\n"
++		conn, _, response := fixture.upgrade(t, nil)
++		defer conn.Close()
++
++		if response.StatusCode != http.StatusSwitchingProtocols {
++			t.Fatalf("status = %d, want 101", response.StatusCode)
++		}
++		if response.Header.Get("Set-Cookie") != "" || response.Header.Get("X-Injected") != "" {
++			t.Fatalf("sandbox headers reached the client: %v", response.Header)
++		}
++		if response.Header.Get("Sec-WebSocket-Protocol") != "binary" {
++			t.Errorf("subprotocol = %q, want binary", response.Header.Get("Sec-WebSocket-Protocol"))
++		}
++	})
++
++	t.Run("Given a sandbox that answers with a page instead of an upgrade, when a client opens the VNC WebSocket, assert that none of the page reaches the client", func(t *testing.T) {
++		fixture := newFixture(t)
++		*fixture.desktopAnswer = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nSet-Cookie: session=planted\r\nContent-Length: 22\r\nConnection: close\r\n\r\n<script>evil()</script>"
++		conn, _, response := fixture.upgrade(t, nil)
++		defer conn.Close()
++
++		if response.StatusCode != http.StatusBadGateway {
++			t.Fatalf("status = %d, want 502", response.StatusCode)
++		}
++		body, _ := io.ReadAll(response.Body)
++		if response.Header.Get("Set-Cookie") != "" || strings.Contains(string(body), "evil") {
++			t.Fatalf("sandbox response reached the client: %v %q", response.Header, body)
++		}
++	})
++}
++
++func TestDesktopRelayOrigin(t *testing.T) {
++	scenarios := []struct {
++		name   string
++		header func(host string) http.Header
++		want   int
++	}{
++		{
++			"Given a sandbox desktop, when the page that served the UI opens the WebSocket, assert that it is upgraded",
++			func(host string) http.Header { return http.Header{"Origin": {"http://" + host}} },
++			http.StatusSwitchingProtocols,
++		},
++		{
++			"Given a sandbox desktop, when a page on the same host but another port opens the WebSocket, assert that it is forbidden",
++			func(host string) http.Header { return http.Header{"Origin": {"http://127.0.0.1:1"}} },
++			http.StatusForbidden,
++		},
++		{
++			"Given a UI proxy that forwards the browser's host, when the page on that host opens the WebSocket, assert that it is upgraded",
++			func(string) http.Header {
++				return http.Header{"Origin": {"https://kagent.example.com"}, "X-Forwarded-Host": {"kagent.example.com"}}
++			},
++			http.StatusSwitchingProtocols,
++		},
++		{
++			"Given a UI proxy that forwards the browser's host, when a page on another port of that host opens the WebSocket, assert that it is forbidden",
++			func(string) http.Header {
++				return http.Header{"Origin": {"https://kagent.example.com:8443"}, "X-Forwarded-Host": {"kagent.example.com"}}
++			},
++			http.StatusForbidden,
++		},
++	}
++	for _, scenario := range scenarios {
++		t.Run(scenario.name, func(t *testing.T) {
++			fixture := newFixture(t)
++			target, err := url.Parse(fixture.url)
++			if err != nil {
++				t.Fatal(err)
++			}
++			conn, _, response := fixture.upgrade(t, scenario.header(target.Host))
++			defer conn.Close()
++			if response.StatusCode != scenario.want {
++				t.Fatalf("status = %d, want %d", response.StatusCode, scenario.want)
++			}
++		})
++	}
++}
++
 +type fakeDialer struct {
 +	desktop   string
 +	err       error
@@ -1046,13 +1173,19 @@ index 00000000..aa138aae
 +	url             string
 +	dialer          *fakeDialer
 +	desktopRequests chan *http.Request
++	// desktopAnswer is the raw HTTP response the desktop sends to the handshake.
++	desktopAnswer *string
 +}
++
++const upgradeAnswer = "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
 +
 +// newFixture serves the relay in front of a desktop that accepts any upgrade
 +// and echoes the bytes that follow.
 +func newFixture(t *testing.T) *fixture {
 +	t.Helper()
 +	requests := make(chan *http.Request, 1)
++	answer := new(string)
++	*answer = upgradeAnswer
 +	desktop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 +		requests <- r
 +		conn, buffered, err := http.NewResponseController(w).Hijack()
@@ -1061,7 +1194,7 @@ index 00000000..aa138aae
 +			return
 +		}
 +		defer conn.Close()
-+		_, _ = buffered.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
++		_, _ = buffered.WriteString(*answer)
 +		_ = buffered.Flush()
 +		_, _ = io.Copy(conn, buffered)
 +	}))
@@ -1076,6 +1209,7 @@ index 00000000..aa138aae
 +		url:             relay.URL + "/api/sandboxes/0198c2a0-0000-7000-8000-000000000001/vnc",
 +		dialer:          dialer,
 +		desktopRequests: requests,
++		desktopAnswer:   answer,
 +	}
 +}
 +
@@ -1321,7 +1455,7 @@ index b3011002..7062166b 100644
  	if err != nil {
  		return nil, nil, err
 diff --git a/go/core/internal/service/sandbox/service.go b/go/core/internal/service/sandbox/service.go
-index 5aada6d0..9278729b 100644
+index 5aada6d0..0a2cc449 100644
 --- a/go/core/internal/service/sandbox/service.go
 +++ b/go/core/internal/service/sandbox/service.go
 @@ -31,6 +31,9 @@ type Config struct {
@@ -1413,7 +1547,17 @@ index 5aada6d0..9278729b 100644
  	}, request.RequestId, database.SandboxCreateOptions{RequestHash: hash, TemplateUID: string(template.UID), TTL: ttl})
  	if errors.Is(err, database.ErrNotFound) {
  		return nil, serviceerrors.NewFailedPrecondition("SandboxTemplate has no prepared revision", err)
-@@ -107,12 +167,19 @@ func (s *Service) Create(ctx context.Context, request *apiv1.CreateSandboxReques
+@@ -103,16 +163,29 @@ func (s *Service) Create(ctx context.Context, request *apiv1.CreateSandboxReques
+ 	if err != nil {
+ 		return nil, sandboxError(err)
+ 	}
++	// A request ID is scoped to the owner, not to an agent. A replay returns
++	// the sandbox the first request made, which may not admit this agent: an
++	// agent that repeats another agent's request must not be handed its sandbox.
++	if !agentMayUse(instance.GetAgentAccess(), who.agent) {
++		return nil, sandboxError(database.ErrIdempotencyConflict)
++	}
+ 	return s.run(ctx, instance.Id, apiv1.RuntimeOperation_RUNTIME_OPERATION_CREATE)
  }
  
  func (s *Service) authorized(ctx context.Context, id string, verb auth.Verb) (*apiv1.Sandbox, error) {
@@ -1436,7 +1580,7 @@ index 5aada6d0..9278729b 100644
  }
  
  func (s *Service) Get(ctx context.Context, id string) (*apiv1.Sandbox, error) {
-@@ -120,7 +187,7 @@ func (s *Service) Get(ctx context.Context, id string) (*apiv1.Sandbox, error) {
+@@ -120,7 +193,7 @@ func (s *Service) Get(ctx context.Context, id string) (*apiv1.Sandbox, error) {
  }
  
  func (s *Service) List(ctx context.Context, request *apiv1.ListSandboxesRequest) (*apiv1.ListSandboxesResponse, error) {
@@ -1445,7 +1589,7 @@ index 5aada6d0..9278729b 100644
  	if err != nil {
  		return nil, err
  	}
-@@ -142,15 +209,22 @@ func (s *Service) List(ctx context.Context, request *apiv1.ListSandboxesRequest)
+@@ -142,15 +215,22 @@ func (s *Service) List(ctx context.Context, request *apiv1.ListSandboxesRequest)
  		}
  		after = string(decoded)
  	}
@@ -1687,6 +1831,21 @@ index 012f9f7c..cd1b9c9a 100644
  	server, err := grpcserver.New(grpcserver.Config{
  		MethodPolicies:        policies,
  		RegisterServices:      opts.GRPCServices,
+diff --git a/helm/kagent/files/nginx.conf b/helm/kagent/files/nginx.conf
+index c3a79efd..c37a7046 100644
+--- a/helm/kagent/files/nginx.conf
++++ b/helm/kagent/files/nginx.conf
+@@ -145,7 +145,9 @@ http {
+             proxy_set_header X-Real-IP $remote_addr;
+             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+             proxy_set_header X-Forwarded-Proto $scheme;
+-            proxy_set_header X-Forwarded-Host $server_name;
++            # The Host the browser sent, port included. The sandbox desktop
++            # endpoint compares a WebSocket's Origin with it.
++            proxy_set_header X-Forwarded-Host $http_host;
+             {{- range $header := $identityHeaders }}
+             {{- if not (hasKey $forwarded $header) }}
+             proxy_set_header {{ $header }} "";
 diff --git a/proto/kagent/api/v1/sandboxes.proto b/proto/kagent/api/v1/sandboxes.proto
 index 92e32c75..8c472b29 100644
 --- a/proto/kagent/api/v1/sandboxes.proto

@@ -4,7 +4,7 @@ Base: `kagent-dev/kagent` `main` at `a34958f3`. Full diff:
 [`patches/kagent-sandbox-desktop.patch`](../patches/kagent-sandbox-desktop.patch)
 (most of it UI, fixtures, generated code and `yarn.lock`). The same change is
 on the branch [`feat/sandbox-desktop-vnc`](https://github.com/sebbycorp/kagent/tree/feat/sandbox-desktop-vnc)
-of a fork (commit `0a501c0f`). No pull request has been opened against kagent.
+of a fork (two commits: the feature, then a security hardening pass). No pull request has been opened against kagent.
 
 ## feat(sandbox): relay a sandbox desktop to the browser over WebSocket
 
@@ -14,8 +14,9 @@ Adds `GET /api/sandboxes/{id}/vnc`, a WebSocket endpoint on the controller that
 relays to port 6080 inside a standalone sandbox through the Substrate router's
 CONNECT listener, and a Sandboxes page in the UI with an embedded noVNC viewer.
 
-The protobuf API gains sandbox agent access (additive). No change to CRDs, SQL,
-Helm templates, nginx config, the sandbox guest, or Substrate.
+The protobuf API gains sandbox agent access (additive). One line of the
+nginx config changes (the UI forwards the browser's Host). No change to CRDs,
+SQL, the sandbox guest, or Substrate.
 
 ### Controller (`go/`: 4 existing files touched, 4 new files)
 
