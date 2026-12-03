@@ -12,7 +12,7 @@ metadata:
     kagent.dev/desktop: "true"
 spec:
   workload:
-    image: localhost:5001/kagent-lab/sandbox-desktop@sha256:63346ca860f0338b64239e26b225e6bf9ce2bcd45303d7526e8f509790c511d3
+    image: localhost:5001/kagent-lab/sandbox-desktop@sha256:6eff9bab74af329bda195edc2ab2aa6efba1e42d19c9cd444c4745b6cf33cb86
   env:
     - name: LANG
       value: C.UTF-8
