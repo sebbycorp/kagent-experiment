@@ -1,3 +1,610 @@
+diff --git a/go/api/gen/kagent/api/v1/sandboxes.pb.go b/go/api/gen/kagent/api/v1/sandboxes.pb.go
+index 30dd2168..310e56a4 100644
+--- a/go/api/gen/kagent/api/v1/sandboxes.pb.go
++++ b/go/api/gen/kagent/api/v1/sandboxes.pb.go
+@@ -37,8 +37,10 @@ type Sandbox struct {
+ 	CreatedAt        *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+ 	UpdatedAt        *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+ 	ExpiresAt        *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+-	unknownFields    protoimpl.UnknownFields
+-	sizeCache        protoimpl.SizeCache
++	// Which agents may use this sandbox. Unset means every agent acting for the creator.
++	AgentAccess   *SandboxAgentAccess `protobuf:"bytes,12,opt,name=agent_access,json=agentAccess,proto3" json:"agent_access,omitempty"`
++	unknownFields protoimpl.UnknownFields
++	sizeCache     protoimpl.SizeCache
+ }
+ 
+ func (x *Sandbox) Reset() {
+@@ -148,20 +150,87 @@ func (x *Sandbox) GetExpiresAt() *timestamppb.Timestamp {
+ 	return nil
+ }
+ 
++func (x *Sandbox) GetAgentAccess() *SandboxAgentAccess {
++	if x != nil {
++		return x.AgentAccess
++	}
++	return nil
++}
++
++// SandboxAgentAccess selects which agents may use a sandbox when they act for
++// its creator. The creator may always use it directly. It never widens access
++// to another user.
++type SandboxAgentAccess struct {
++	state protoimpl.MessageState `protogen:"open.v1"`
++	// False admits every agent acting for the creator. True admits only the
++	// listed agents; an empty list admits none.
++	Restricted    bool                 `protobuf:"varint,1,opt,name=restricted,proto3" json:"restricted,omitempty"`
++	Agents        []*ResourceReference `protobuf:"bytes,2,rep,name=agents,proto3" json:"agents,omitempty"`
++	unknownFields protoimpl.UnknownFields
++	sizeCache     protoimpl.SizeCache
++}
++
++func (x *SandboxAgentAccess) Reset() {
++	*x = SandboxAgentAccess{}
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[1]
++	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++	ms.StoreMessageInfo(mi)
++}
++
++func (x *SandboxAgentAccess) String() string {
++	return protoimpl.X.MessageStringOf(x)
++}
++
++func (*SandboxAgentAccess) ProtoMessage() {}
++
++func (x *SandboxAgentAccess) ProtoReflect() protoreflect.Message {
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[1]
++	if x != nil {
++		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++		if ms.LoadMessageInfo() == nil {
++			ms.StoreMessageInfo(mi)
++		}
++		return ms
++	}
++	return mi.MessageOf(x)
++}
++
++// Deprecated: Use SandboxAgentAccess.ProtoReflect.Descriptor instead.
++func (*SandboxAgentAccess) Descriptor() ([]byte, []int) {
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{1}
++}
++
++func (x *SandboxAgentAccess) GetRestricted() bool {
++	if x != nil {
++		return x.Restricted
++	}
++	return false
++}
++
++func (x *SandboxAgentAccess) GetAgents() []*ResourceReference {
++	if x != nil {
++		return x.Agents
++	}
++	return nil
++}
++
+ type CreateSandboxRequest struct {
+ 	state           protoimpl.MessageState `protogen:"open.v1"`
+ 	SandboxTemplate *ResourceReference     `protobuf:"bytes,1,opt,name=sandbox_template,json=sandboxTemplate,proto3" json:"sandbox_template,omitempty"`
+ 	RequestId       string                 `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+ 	Name            string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+ 	// Omission uses the operator's default. Lifetime is not extended by activity.
+-	Ttl           *durationpb.Duration `protobuf:"bytes,4,opt,name=ttl,proto3" json:"ttl,omitempty"`
++	Ttl *durationpb.Duration `protobuf:"bytes,4,opt,name=ttl,proto3" json:"ttl,omitempty"`
++	// Omission admits every agent acting for the creator. An agent that creates
++	// a restricted sandbox is always the only agent admitted.
++	AgentAccess   *SandboxAgentAccess `protobuf:"bytes,5,opt,name=agent_access,json=agentAccess,proto3" json:"agent_access,omitempty"`
+ 	unknownFields protoimpl.UnknownFields
+ 	sizeCache     protoimpl.SizeCache
+ }
+ 
+ func (x *CreateSandboxRequest) Reset() {
+ 	*x = CreateSandboxRequest{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[1]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[2]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -173,7 +242,7 @@ func (x *CreateSandboxRequest) String() string {
+ func (*CreateSandboxRequest) ProtoMessage() {}
+ 
+ func (x *CreateSandboxRequest) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[1]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[2]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -186,7 +255,7 @@ func (x *CreateSandboxRequest) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use CreateSandboxRequest.ProtoReflect.Descriptor instead.
+ func (*CreateSandboxRequest) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{1}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{2}
+ }
+ 
+ func (x *CreateSandboxRequest) GetSandboxTemplate() *ResourceReference {
+@@ -217,6 +286,13 @@ func (x *CreateSandboxRequest) GetTtl() *durationpb.Duration {
+ 	return nil
+ }
+ 
++func (x *CreateSandboxRequest) GetAgentAccess() *SandboxAgentAccess {
++	if x != nil {
++		return x.AgentAccess
++	}
++	return nil
++}
++
+ type CreateSandboxResponse struct {
+ 	state         protoimpl.MessageState `protogen:"open.v1"`
+ 	Sandbox       *Sandbox               `protobuf:"bytes,1,opt,name=sandbox,proto3" json:"sandbox,omitempty"`
+@@ -226,7 +302,7 @@ type CreateSandboxResponse struct {
+ 
+ func (x *CreateSandboxResponse) Reset() {
+ 	*x = CreateSandboxResponse{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[2]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[3]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -238,7 +314,7 @@ func (x *CreateSandboxResponse) String() string {
+ func (*CreateSandboxResponse) ProtoMessage() {}
+ 
+ func (x *CreateSandboxResponse) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[2]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[3]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -251,7 +327,7 @@ func (x *CreateSandboxResponse) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use CreateSandboxResponse.ProtoReflect.Descriptor instead.
+ func (*CreateSandboxResponse) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{2}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{3}
+ }
+ 
+ func (x *CreateSandboxResponse) GetSandbox() *Sandbox {
+@@ -270,7 +346,7 @@ type GetSandboxRequest struct {
+ 
+ func (x *GetSandboxRequest) Reset() {
+ 	*x = GetSandboxRequest{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[3]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[4]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -282,7 +358,7 @@ func (x *GetSandboxRequest) String() string {
+ func (*GetSandboxRequest) ProtoMessage() {}
+ 
+ func (x *GetSandboxRequest) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[3]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[4]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -295,7 +371,7 @@ func (x *GetSandboxRequest) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use GetSandboxRequest.ProtoReflect.Descriptor instead.
+ func (*GetSandboxRequest) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{3}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{4}
+ }
+ 
+ func (x *GetSandboxRequest) GetSandboxId() string {
+@@ -314,7 +390,7 @@ type GetSandboxResponse struct {
+ 
+ func (x *GetSandboxResponse) Reset() {
+ 	*x = GetSandboxResponse{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[4]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[5]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -326,7 +402,7 @@ func (x *GetSandboxResponse) String() string {
+ func (*GetSandboxResponse) ProtoMessage() {}
+ 
+ func (x *GetSandboxResponse) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[4]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[5]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -339,7 +415,7 @@ func (x *GetSandboxResponse) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use GetSandboxResponse.ProtoReflect.Descriptor instead.
+ func (*GetSandboxResponse) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{4}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{5}
+ }
+ 
+ func (x *GetSandboxResponse) GetSandbox() *Sandbox {
+@@ -359,7 +435,7 @@ type ListSandboxesRequest struct {
+ 
+ func (x *ListSandboxesRequest) Reset() {
+ 	*x = ListSandboxesRequest{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[5]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[6]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -371,7 +447,7 @@ func (x *ListSandboxesRequest) String() string {
+ func (*ListSandboxesRequest) ProtoMessage() {}
+ 
+ func (x *ListSandboxesRequest) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[5]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[6]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -384,7 +460,7 @@ func (x *ListSandboxesRequest) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use ListSandboxesRequest.ProtoReflect.Descriptor instead.
+ func (*ListSandboxesRequest) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{5}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{6}
+ }
+ 
+ func (x *ListSandboxesRequest) GetPage() *PageRequest {
+@@ -411,7 +487,7 @@ type ListSandboxesResponse struct {
+ 
+ func (x *ListSandboxesResponse) Reset() {
+ 	*x = ListSandboxesResponse{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[6]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[7]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -423,7 +499,7 @@ func (x *ListSandboxesResponse) String() string {
+ func (*ListSandboxesResponse) ProtoMessage() {}
+ 
+ func (x *ListSandboxesResponse) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[6]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[7]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -436,7 +512,7 @@ func (x *ListSandboxesResponse) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use ListSandboxesResponse.ProtoReflect.Descriptor instead.
+ func (*ListSandboxesResponse) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{6}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{7}
+ }
+ 
+ func (x *ListSandboxesResponse) GetSandboxes() []*Sandbox {
+@@ -462,7 +538,7 @@ type SuspendSandboxRequest struct {
+ 
+ func (x *SuspendSandboxRequest) Reset() {
+ 	*x = SuspendSandboxRequest{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[7]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[8]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -474,7 +550,7 @@ func (x *SuspendSandboxRequest) String() string {
+ func (*SuspendSandboxRequest) ProtoMessage() {}
+ 
+ func (x *SuspendSandboxRequest) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[7]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[8]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -487,7 +563,7 @@ func (x *SuspendSandboxRequest) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use SuspendSandboxRequest.ProtoReflect.Descriptor instead.
+ func (*SuspendSandboxRequest) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{7}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{8}
+ }
+ 
+ func (x *SuspendSandboxRequest) GetSandboxId() string {
+@@ -506,7 +582,7 @@ type SuspendSandboxResponse struct {
+ 
+ func (x *SuspendSandboxResponse) Reset() {
+ 	*x = SuspendSandboxResponse{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[8]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[9]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -518,7 +594,7 @@ func (x *SuspendSandboxResponse) String() string {
+ func (*SuspendSandboxResponse) ProtoMessage() {}
+ 
+ func (x *SuspendSandboxResponse) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[8]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[9]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -531,7 +607,7 @@ func (x *SuspendSandboxResponse) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use SuspendSandboxResponse.ProtoReflect.Descriptor instead.
+ func (*SuspendSandboxResponse) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{8}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{9}
+ }
+ 
+ func (x *SuspendSandboxResponse) GetSandbox() *Sandbox {
+@@ -550,7 +626,7 @@ type ResumeSandboxRequest struct {
+ 
+ func (x *ResumeSandboxRequest) Reset() {
+ 	*x = ResumeSandboxRequest{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[9]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[10]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -562,7 +638,7 @@ func (x *ResumeSandboxRequest) String() string {
+ func (*ResumeSandboxRequest) ProtoMessage() {}
+ 
+ func (x *ResumeSandboxRequest) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[9]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[10]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -575,7 +651,7 @@ func (x *ResumeSandboxRequest) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use ResumeSandboxRequest.ProtoReflect.Descriptor instead.
+ func (*ResumeSandboxRequest) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{9}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{10}
+ }
+ 
+ func (x *ResumeSandboxRequest) GetSandboxId() string {
+@@ -594,7 +670,7 @@ type ResumeSandboxResponse struct {
+ 
+ func (x *ResumeSandboxResponse) Reset() {
+ 	*x = ResumeSandboxResponse{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[10]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[11]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -606,7 +682,7 @@ func (x *ResumeSandboxResponse) String() string {
+ func (*ResumeSandboxResponse) ProtoMessage() {}
+ 
+ func (x *ResumeSandboxResponse) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[10]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[11]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -619,7 +695,7 @@ func (x *ResumeSandboxResponse) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use ResumeSandboxResponse.ProtoReflect.Descriptor instead.
+ func (*ResumeSandboxResponse) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{10}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{11}
+ }
+ 
+ func (x *ResumeSandboxResponse) GetSandbox() *Sandbox {
+@@ -638,7 +714,7 @@ type DeleteSandboxRequest struct {
+ 
+ func (x *DeleteSandboxRequest) Reset() {
+ 	*x = DeleteSandboxRequest{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[11]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[12]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -650,7 +726,7 @@ func (x *DeleteSandboxRequest) String() string {
+ func (*DeleteSandboxRequest) ProtoMessage() {}
+ 
+ func (x *DeleteSandboxRequest) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[11]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[12]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -663,7 +739,7 @@ func (x *DeleteSandboxRequest) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use DeleteSandboxRequest.ProtoReflect.Descriptor instead.
+ func (*DeleteSandboxRequest) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{11}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{12}
+ }
+ 
+ func (x *DeleteSandboxRequest) GetSandboxId() string {
+@@ -682,7 +758,7 @@ type DeleteSandboxResponse struct {
+ 
+ func (x *DeleteSandboxResponse) Reset() {
+ 	*x = DeleteSandboxResponse{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[12]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[13]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -694,7 +770,7 @@ func (x *DeleteSandboxResponse) String() string {
+ func (*DeleteSandboxResponse) ProtoMessage() {}
+ 
+ func (x *DeleteSandboxResponse) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[12]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[13]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -707,7 +783,7 @@ func (x *DeleteSandboxResponse) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use DeleteSandboxResponse.ProtoReflect.Descriptor instead.
+ func (*DeleteSandboxResponse) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{12}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{13}
+ }
+ 
+ func (x *DeleteSandboxResponse) GetSandbox() *Sandbox {
+@@ -721,7 +797,7 @@ var File_kagent_api_v1_sandboxes_proto protoreflect.FileDescriptor
+ 
+ const file_kagent_api_v1_sandboxes_proto_rawDesc = "" +
+ 	"\n" +
+-	"\x1dkagent/api/v1/sandboxes.proto\x12\rkagent.api.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1akagent/api/v1/common.proto\x1a\x1bkagent/api/v1/runtime.proto\x1a\x1ckagent/api/v1/sessions.proto\"\x96\x04\n" +
++	"\x1dkagent/api/v1/sandboxes.proto\x12\rkagent.api.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1akagent/api/v1/common.proto\x1a\x1bkagent/api/v1/runtime.proto\x1a\x1ckagent/api/v1/sessions.proto\"\xdc\x04\n" +
+ 	"\aSandbox\x12\x0e\n" +
+ 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
+ 	"\acreator\x18\x02 \x01(\tR\acreator\x12K\n" +
+@@ -737,7 +813,14 @@ const file_kagent_api_v1_sandboxes_proto_rawDesc = "" +
+ 	"updated_at\x18\n" +
+ 	" \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x129\n" +
+ 	"\n" +
+-	"expires_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"\xf3\x01\n" +
++	"expires_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12D\n" +
++	"\fagent_access\x18\f \x01(\v2!.kagent.api.v1.SandboxAgentAccessR\vagentAccess\"\x90\x02\n" +
++	"\x12SandboxAgentAccess\x12\x1e\n" +
++	"\n" +
++	"restricted\x18\x01 \x01(\bR\n" +
++	"restricted\x12B\n" +
++	"\x06agents\x18\x02 \x03(\v2 .kagent.api.v1.ResourceReferenceB\b\xbaH\x05\x92\x01\x02\x10 R\x06agents:\x95\x01\xbaH\x91\x01\x1a\x8e\x01\n" +
++	".sandbox_agent_access.agents_require_restricted\x121agents may be listed only when restricted is true\x1a)this.restricted || size(this.agents) == 0\"\xb9\x02\n" +
+ 	"\x14CreateSandboxRequest\x12S\n" +
+ 	"\x10sandbox_template\x18\x01 \x01(\v2 .kagent.api.v1.ResourceReferenceB\x06\xbaH\x03\xc8\x01\x01R\x0fsandboxTemplate\x12)\n" +
+ 	"\n" +
+@@ -745,7 +828,8 @@ const file_kagent_api_v1_sandboxes_proto_rawDesc = "" +
+ 	"\xbaH\ar\x05\x10\x01\x18\x80\x01R\trequestId\x12\x1c\n" +
+ 	"\x04name\x18\x03 \x01(\tB\b\xbaH\x05r\x03\x18\xc8\x01R\x04name\x12=\n" +
+ 	"\x03ttl\x18\x04 \x01(\v2\x19.google.protobuf.DurationB\x10\xbaH\r\xaa\x01\n" +
+-	"\"\x04\b\x80\xa3\x052\x02\b\x01R\x03ttl\"I\n" +
++	"\"\x04\b\x80\xa3\x052\x02\b\x01R\x03ttl\x12D\n" +
++	"\fagent_access\x18\x05 \x01(\v2!.kagent.api.v1.SandboxAgentAccessR\vagentAccess\"I\n" +
+ 	"\x15CreateSandboxResponse\x120\n" +
+ 	"\asandbox\x18\x01 \x01(\v2\x16.kagent.api.v1.SandboxR\asandbox\"<\n" +
+ 	"\x11GetSandboxRequest\x12'\n" +
+@@ -795,66 +879,70 @@ func file_kagent_api_v1_sandboxes_proto_rawDescGZIP() []byte {
+ 	return file_kagent_api_v1_sandboxes_proto_rawDescData
+ }
+ 
+-var file_kagent_api_v1_sandboxes_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
++var file_kagent_api_v1_sandboxes_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+ var file_kagent_api_v1_sandboxes_proto_goTypes = []any{
+ 	(*Sandbox)(nil),                // 0: kagent.api.v1.Sandbox
+-	(*CreateSandboxRequest)(nil),   // 1: kagent.api.v1.CreateSandboxRequest
+-	(*CreateSandboxResponse)(nil),  // 2: kagent.api.v1.CreateSandboxResponse
+-	(*GetSandboxRequest)(nil),      // 3: kagent.api.v1.GetSandboxRequest
+-	(*GetSandboxResponse)(nil),     // 4: kagent.api.v1.GetSandboxResponse
+-	(*ListSandboxesRequest)(nil),   // 5: kagent.api.v1.ListSandboxesRequest
+-	(*ListSandboxesResponse)(nil),  // 6: kagent.api.v1.ListSandboxesResponse
+-	(*SuspendSandboxRequest)(nil),  // 7: kagent.api.v1.SuspendSandboxRequest
+-	(*SuspendSandboxResponse)(nil), // 8: kagent.api.v1.SuspendSandboxResponse
+-	(*ResumeSandboxRequest)(nil),   // 9: kagent.api.v1.ResumeSandboxRequest
+-	(*ResumeSandboxResponse)(nil),  // 10: kagent.api.v1.ResumeSandboxResponse
+-	(*DeleteSandboxRequest)(nil),   // 11: kagent.api.v1.DeleteSandboxRequest
+-	(*DeleteSandboxResponse)(nil),  // 12: kagent.api.v1.DeleteSandboxResponse
+-	(*ResourceReference)(nil),      // 13: kagent.api.v1.ResourceReference
+-	(RuntimeState)(0),              // 14: kagent.api.v1.RuntimeState
+-	(RuntimeOperation)(0),          // 15: kagent.api.v1.RuntimeOperation
+-	(*Failure)(nil),                // 16: kagent.api.v1.Failure
+-	(*timestamppb.Timestamp)(nil),  // 17: google.protobuf.Timestamp
+-	(*durationpb.Duration)(nil),    // 18: google.protobuf.Duration
+-	(*PageRequest)(nil),            // 19: kagent.api.v1.PageRequest
+-	(*PageResponse)(nil),           // 20: kagent.api.v1.PageResponse
++	(*SandboxAgentAccess)(nil),     // 1: kagent.api.v1.SandboxAgentAccess
++	(*CreateSandboxRequest)(nil),   // 2: kagent.api.v1.CreateSandboxRequest
++	(*CreateSandboxResponse)(nil),  // 3: kagent.api.v1.CreateSandboxResponse
++	(*GetSandboxRequest)(nil),      // 4: kagent.api.v1.GetSandboxRequest
++	(*GetSandboxResponse)(nil),     // 5: kagent.api.v1.GetSandboxResponse
++	(*ListSandboxesRequest)(nil),   // 6: kagent.api.v1.ListSandboxesRequest
++	(*ListSandboxesResponse)(nil),  // 7: kagent.api.v1.ListSandboxesResponse
++	(*SuspendSandboxRequest)(nil),  // 8: kagent.api.v1.SuspendSandboxRequest
++	(*SuspendSandboxResponse)(nil), // 9: kagent.api.v1.SuspendSandboxResponse
++	(*ResumeSandboxRequest)(nil),   // 10: kagent.api.v1.ResumeSandboxRequest
++	(*ResumeSandboxResponse)(nil),  // 11: kagent.api.v1.ResumeSandboxResponse
++	(*DeleteSandboxRequest)(nil),   // 12: kagent.api.v1.DeleteSandboxRequest
++	(*DeleteSandboxResponse)(nil),  // 13: kagent.api.v1.DeleteSandboxResponse
++	(*ResourceReference)(nil),      // 14: kagent.api.v1.ResourceReference
++	(RuntimeState)(0),              // 15: kagent.api.v1.RuntimeState
++	(RuntimeOperation)(0),          // 16: kagent.api.v1.RuntimeOperation
++	(*Failure)(nil),                // 17: kagent.api.v1.Failure
++	(*timestamppb.Timestamp)(nil),  // 18: google.protobuf.Timestamp
++	(*durationpb.Duration)(nil),    // 19: google.protobuf.Duration
++	(*PageRequest)(nil),            // 20: kagent.api.v1.PageRequest
++	(*PageResponse)(nil),           // 21: kagent.api.v1.PageResponse
+ }
+ var file_kagent_api_v1_sandboxes_proto_depIdxs = []int32{
+-	13, // 0: kagent.api.v1.Sandbox.sandbox_template:type_name -> kagent.api.v1.ResourceReference
+-	14, // 1: kagent.api.v1.Sandbox.state:type_name -> kagent.api.v1.RuntimeState
+-	15, // 2: kagent.api.v1.Sandbox.operation:type_name -> kagent.api.v1.RuntimeOperation
+-	16, // 3: kagent.api.v1.Sandbox.failure:type_name -> kagent.api.v1.Failure
+-	17, // 4: kagent.api.v1.Sandbox.created_at:type_name -> google.protobuf.Timestamp
+-	17, // 5: kagent.api.v1.Sandbox.updated_at:type_name -> google.protobuf.Timestamp
+-	17, // 6: kagent.api.v1.Sandbox.expires_at:type_name -> google.protobuf.Timestamp
+-	13, // 7: kagent.api.v1.CreateSandboxRequest.sandbox_template:type_name -> kagent.api.v1.ResourceReference
+-	18, // 8: kagent.api.v1.CreateSandboxRequest.ttl:type_name -> google.protobuf.Duration
+-	0,  // 9: kagent.api.v1.CreateSandboxResponse.sandbox:type_name -> kagent.api.v1.Sandbox
+-	0,  // 10: kagent.api.v1.GetSandboxResponse.sandbox:type_name -> kagent.api.v1.Sandbox
+-	19, // 11: kagent.api.v1.ListSandboxesRequest.page:type_name -> kagent.api.v1.PageRequest
+-	13, // 12: kagent.api.v1.ListSandboxesRequest.sandbox_template:type_name -> kagent.api.v1.ResourceReference
+-	0,  // 13: kagent.api.v1.ListSandboxesResponse.sandboxes:type_name -> kagent.api.v1.Sandbox
+-	20, // 14: kagent.api.v1.ListSandboxesResponse.page:type_name -> kagent.api.v1.PageResponse
+-	0,  // 15: kagent.api.v1.SuspendSandboxResponse.sandbox:type_name -> kagent.api.v1.Sandbox
+-	0,  // 16: kagent.api.v1.ResumeSandboxResponse.sandbox:type_name -> kagent.api.v1.Sandbox
+-	0,  // 17: kagent.api.v1.DeleteSandboxResponse.sandbox:type_name -> kagent.api.v1.Sandbox
+-	1,  // 18: kagent.api.v1.SandboxService.CreateSandbox:input_type -> kagent.api.v1.CreateSandboxRequest
+-	3,  // 19: kagent.api.v1.SandboxService.GetSandbox:input_type -> kagent.api.v1.GetSandboxRequest
+-	5,  // 20: kagent.api.v1.SandboxService.ListSandboxes:input_type -> kagent.api.v1.ListSandboxesRequest
+-	7,  // 21: kagent.api.v1.SandboxService.SuspendSandbox:input_type -> kagent.api.v1.SuspendSandboxRequest
+-	9,  // 22: kagent.api.v1.SandboxService.ResumeSandbox:input_type -> kagent.api.v1.ResumeSandboxRequest
+-	11, // 23: kagent.api.v1.SandboxService.DeleteSandbox:input_type -> kagent.api.v1.DeleteSandboxRequest
+-	2,  // 24: kagent.api.v1.SandboxService.CreateSandbox:output_type -> kagent.api.v1.CreateSandboxResponse
+-	4,  // 25: kagent.api.v1.SandboxService.GetSandbox:output_type -> kagent.api.v1.GetSandboxResponse
+-	6,  // 26: kagent.api.v1.SandboxService.ListSandboxes:output_type -> kagent.api.v1.ListSandboxesResponse
+-	8,  // 27: kagent.api.v1.SandboxService.SuspendSandbox:output_type -> kagent.api.v1.SuspendSandboxResponse
+-	10, // 28: kagent.api.v1.SandboxService.ResumeSandbox:output_type -> kagent.api.v1.ResumeSandboxResponse
+-	12, // 29: kagent.api.v1.SandboxService.DeleteSandbox:output_type -> kagent.api.v1.DeleteSandboxResponse
+-	24, // [24:30] is the sub-list for method output_type
+-	18, // [18:24] is the sub-list for method input_type
+-	18, // [18:18] is the sub-list for extension type_name
+-	18, // [18:18] is the sub-list for extension extendee
+-	0,  // [0:18] is the sub-list for field type_name
++	14, // 0: kagent.api.v1.Sandbox.sandbox_template:type_name -> kagent.api.v1.ResourceReference
++	15, // 1: kagent.api.v1.Sandbox.state:type_name -> kagent.api.v1.RuntimeState
++	16, // 2: kagent.api.v1.Sandbox.operation:type_name -> kagent.api.v1.RuntimeOperation
++	17, // 3: kagent.api.v1.Sandbox.failure:type_name -> kagent.api.v1.Failure
++	18, // 4: kagent.api.v1.Sandbox.created_at:type_name -> google.protobuf.Timestamp
++	18, // 5: kagent.api.v1.Sandbox.updated_at:type_name -> google.protobuf.Timestamp
++	18, // 6: kagent.api.v1.Sandbox.expires_at:type_name -> google.protobuf.Timestamp
++	1,  // 7: kagent.api.v1.Sandbox.agent_access:type_name -> kagent.api.v1.SandboxAgentAccess
++	14, // 8: kagent.api.v1.SandboxAgentAccess.agents:type_name -> kagent.api.v1.ResourceReference
++	14, // 9: kagent.api.v1.CreateSandboxRequest.sandbox_template:type_name -> kagent.api.v1.ResourceReference
++	19, // 10: kagent.api.v1.CreateSandboxRequest.ttl:type_name -> google.protobuf.Duration
++	1,  // 11: kagent.api.v1.CreateSandboxRequest.agent_access:type_name -> kagent.api.v1.SandboxAgentAccess
++	0,  // 12: kagent.api.v1.CreateSandboxResponse.sandbox:type_name -> kagent.api.v1.Sandbox
++	0,  // 13: kagent.api.v1.GetSandboxResponse.sandbox:type_name -> kagent.api.v1.Sandbox
++	20, // 14: kagent.api.v1.ListSandboxesRequest.page:type_name -> kagent.api.v1.PageRequest
++	14, // 15: kagent.api.v1.ListSandboxesRequest.sandbox_template:type_name -> kagent.api.v1.ResourceReference
++	0,  // 16: kagent.api.v1.ListSandboxesResponse.sandboxes:type_name -> kagent.api.v1.Sandbox
++	21, // 17: kagent.api.v1.ListSandboxesResponse.page:type_name -> kagent.api.v1.PageResponse
++	0,  // 18: kagent.api.v1.SuspendSandboxResponse.sandbox:type_name -> kagent.api.v1.Sandbox
++	0,  // 19: kagent.api.v1.ResumeSandboxResponse.sandbox:type_name -> kagent.api.v1.Sandbox
++	0,  // 20: kagent.api.v1.DeleteSandboxResponse.sandbox:type_name -> kagent.api.v1.Sandbox
++	2,  // 21: kagent.api.v1.SandboxService.CreateSandbox:input_type -> kagent.api.v1.CreateSandboxRequest
++	4,  // 22: kagent.api.v1.SandboxService.GetSandbox:input_type -> kagent.api.v1.GetSandboxRequest
++	6,  // 23: kagent.api.v1.SandboxService.ListSandboxes:input_type -> kagent.api.v1.ListSandboxesRequest
++	8,  // 24: kagent.api.v1.SandboxService.SuspendSandbox:input_type -> kagent.api.v1.SuspendSandboxRequest
++	10, // 25: kagent.api.v1.SandboxService.ResumeSandbox:input_type -> kagent.api.v1.ResumeSandboxRequest
++	12, // 26: kagent.api.v1.SandboxService.DeleteSandbox:input_type -> kagent.api.v1.DeleteSandboxRequest
++	3,  // 27: kagent.api.v1.SandboxService.CreateSandbox:output_type -> kagent.api.v1.CreateSandboxResponse
++	5,  // 28: kagent.api.v1.SandboxService.GetSandbox:output_type -> kagent.api.v1.GetSandboxResponse
++	7,  // 29: kagent.api.v1.SandboxService.ListSandboxes:output_type -> kagent.api.v1.ListSandboxesResponse
++	9,  // 30: kagent.api.v1.SandboxService.SuspendSandbox:output_type -> kagent.api.v1.SuspendSandboxResponse
++	11, // 31: kagent.api.v1.SandboxService.ResumeSandbox:output_type -> kagent.api.v1.ResumeSandboxResponse
++	13, // 32: kagent.api.v1.SandboxService.DeleteSandbox:output_type -> kagent.api.v1.DeleteSandboxResponse
++	27, // [27:33] is the sub-list for method output_type
++	21, // [21:27] is the sub-list for method input_type
++	21, // [21:21] is the sub-list for extension type_name
++	21, // [21:21] is the sub-list for extension extendee
++	0,  // [0:21] is the sub-list for field type_name
+ }
+ 
+ func init() { file_kagent_api_v1_sandboxes_proto_init() }
+@@ -871,7 +959,7 @@ func file_kagent_api_v1_sandboxes_proto_init() {
+ 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
+ 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_kagent_api_v1_sandboxes_proto_rawDesc), len(file_kagent_api_v1_sandboxes_proto_rawDesc)),
+ 			NumEnums:      0,
+-			NumMessages:   13,
++			NumMessages:   14,
+ 			NumExtensions: 0,
+ 			NumServices:   1,
+ 		},
 diff --git a/go/api/v1alpha3/sandboxtemplate_types.go b/go/api/v1alpha3/sandboxtemplate_types.go
 index 0b563f70..0ded5d3d 100644
 --- a/go/api/v1alpha3/sandboxtemplate_types.go
@@ -15,6 +622,164 @@ index 0b563f70..0ded5d3d 100644
  // SandboxTemplateWorkload identifies available software without selecting an agent
  // or guest entrypoint. The consumer owns startup.
  type SandboxTemplateWorkload struct {
+diff --git a/go/core/cli/internal/commands/sandbox/sandbox.go b/go/core/cli/internal/commands/sandbox/sandbox.go
+index 485ed944..a5e7596a 100644
+--- a/go/core/cli/internal/commands/sandbox/sandbox.go
++++ b/go/core/cli/internal/commands/sandbox/sandbox.go
+@@ -6,6 +6,7 @@ import (
+ 	"errors"
+ 	"fmt"
+ 	"io"
++	"strings"
+ 	"text/tabwriter"
+ 	"time"
+ 
+@@ -85,6 +86,8 @@ func newTemplatesCmd() *cobra.Command {
+ func newCreateCmd() *cobra.Command {
+ 	var requestID, name string
+ 	var ttl time.Duration
++	var agents []string
++	var private bool
+ 	cmd := &cobra.Command{
+ 		Use: "create TEMPLATE --request-id ID", Short: "Create a sandbox from a prepared template", Args: cobra.ExactArgs(1),
+ 		Long: "Create a sandbox. Retain --request-id and all inputs for retries; each call makes one lifecycle attempt. Activity does not extend the TTL.",
+@@ -102,6 +105,13 @@ func newCreateCmd() *cobra.Command {
+ 				if cmd.Flags().Changed("ttl") {
+ 					request.Ttl = durationpb.New(ttl)
+ 				}
++				if private || len(agents) > 0 {
++					access, err := agentAccess(agents, options.Namespace)
++					if err != nil {
++						return err
++					}
++					request.AgentAccess = access
++				}
+ 				response, err := c.CreateSandbox(ctx, request)
+ 				if err != nil {
+ 					return fmt.Errorf("create sandbox (retry with request-id %q and identical inputs): %w", requestID, err)
+@@ -113,10 +123,29 @@ func newCreateCmd() *cobra.Command {
+ 	cmd.Flags().StringVar(&requestID, "request-id", "", "Stable idempotency key; reuse with identical inputs for retries")
+ 	cmd.Flags().StringVar(&name, "name", "", "Display name")
+ 	cmd.Flags().DurationVar(&ttl, "ttl", 0, "Lifetime (omission uses operator policy)")
++	cmd.Flags().StringArrayVar(&agents, "agent", nil, "Admit only this agent, as NAME or NAMESPACE/NAME; repeat for more (default: all your agents)")
++	cmd.Flags().BoolVar(&private, "private", false, "Admit no agent; only you can use the sandbox (combine with --agent to admit some)")
+ 	_ = cmd.MarkFlagRequired("request-id")
+ 	return cmd
+ }
+ 
++// agentAccess restricts a sandbox to the named agents. A bare NAME is in the
++// selected namespace. No names admits no agent.
++func agentAccess(agents []string, namespace string) (*apiv1.SandboxAgentAccess, error) {
++	access := &apiv1.SandboxAgentAccess{Restricted: true}
++	for _, agent := range agents {
++		ref := &apiv1.ResourceReference{Namespace: namespace, Name: agent}
++		if ns, name, qualified := strings.Cut(agent, "/"); qualified {
++			ref.Namespace, ref.Name = ns, name
++		}
++		if ref.Namespace == "" || ref.Name == "" {
++			return nil, fmt.Errorf("agent %q must be NAME or NAMESPACE/NAME", agent)
++		}
++		access.Agents = append(access.Agents, ref)
++	}
++	return access, nil
++}
++
+ func newListCmd() *cobra.Command {
+ 	var pageSize int32
+ 	var pageToken string
+diff --git a/go/core/internal/mcp/sandboxes.go b/go/core/internal/mcp/sandboxes.go
+index f20008b3..965398c8 100644
+--- a/go/core/internal/mcp/sandboxes.go
++++ b/go/core/internal/mcp/sandboxes.go
+@@ -59,6 +59,7 @@ type sandboxCreateInput struct {
+ 	RequestID  string `json:"request_id" jsonschema:"Stable idempotency key; reuse for retries with identical inputs"`
+ 	Name       string `json:"name,omitempty"`
+ 	TTLSeconds int64  `json:"ttl_seconds,omitempty" jsonschema:"Lifetime in seconds; omission uses operator policy"`
++	Private    bool   `json:"private,omitempty" jsonschema:"When true, the user's other agents cannot see or use this sandbox; only you and the user can"`
+ }
+ 
+ type sandboxListInput struct {
+@@ -259,6 +260,10 @@ func registerSandboxTools(server *mcp.Server, service *sandbox.Service, template
+ 		if in.TTLSeconds != 0 {
+ 			request.Ttl = &durationpb.Duration{Seconds: in.TTLSeconds}
+ 		}
++		if in.Private {
++			// The service admits only the calling Agent to a restricted sandbox it creates.
++			request.AgentAccess = &apiv1.SandboxAgentAccess{Restricted: true}
++		}
+ 		if err := protovalidate.Validate(request); err != nil {
+ 			return sandboxSummary{}, err
+ 		}
+diff --git a/go/core/internal/runtimeauth/authorizer.go b/go/core/internal/runtimeauth/authorizer.go
+index 4a70554b..8ce94962 100644
+--- a/go/core/internal/runtimeauth/authorizer.go
++++ b/go/core/internal/runtimeauth/authorizer.go
+@@ -43,6 +43,17 @@ func (a *Authorizer) Check(ctx context.Context, principal auth.Principal, verb a
+ 		if resource.Name == session.Id && (verb == auth.VerbGet || verb == auth.VerbCreate || verb == auth.VerbUpdate) {
+ 			return nil
+ 		}
++	case "Sandbox", "SandboxTemplate":
++		// An Agent works on sandboxes for the creator of its Session, so it is
++		// allowed exactly what that creator is, and no more. The sandbox service
++		// then narrows this to the sandboxes that admit this Agent.
++		if resource.Type == "SandboxTemplate" && verb != auth.VerbGet {
++			break
++		}
++		if session.GetCreator() == "" {
++			break
++		}
++		return a.users.Check(ctx, auth.Principal{ID: session.GetCreator()}, verb, resource)
+ 	case "Memory":
+ 		if resource.Name == session.GetAgent().GetRef().GetNamespace()+"/"+session.GetAgent().GetRef().GetName() &&
+ 			(verb == auth.VerbGet || verb == auth.VerbList || verb == auth.VerbCreate || verb == auth.VerbDelete) {
+diff --git a/go/core/internal/runtimeauth/authorizer_test.go b/go/core/internal/runtimeauth/authorizer_test.go
+index c922b775..e1ec01c7 100644
+--- a/go/core/internal/runtimeauth/authorizer_test.go
++++ b/go/core/internal/runtimeauth/authorizer_test.go
+@@ -27,6 +27,35 @@ func (denyUsers) Scope(context.Context, auth.Principal, auth.Verb, string) (auth
+ 	return authorization.AuthorizationScope{Kind: authorization.ScopeNone}, nil
+ }
+ 
++// An Agent may work on sandboxes only as far as the creator of its Session may.
++func TestActorSandboxAccessFollowsSessionCreator(t *testing.T) {
++	issuer := jwttest.New(t)
++	verifier, err := substrate.NewActorJWTVerifier(t.Context(), issuer.URL, issuer.CAFile, substrate.RuntimeJWTAudience)
++	require.NoError(t, err)
++	store := newBinding()
++	provider := runtimeauth.NewProvider(&authimpl.InsecureAuthenticator{}, verifier, store, issuer.URL)
++	identity, err := provider.Authenticate(t.Context(), http.Header{"Authorization": {"Bearer " + issuer.Token(t, issuer.Claims("team-a", substrate.ActorName(store.session.Id), store.actorUID))}}, nil)
++	require.NoError(t, err)
++	ctx := auth.AuthSessionTo(t.Context(), identity)
++	sandbox := auth.Resource{Type: "Sandbox", Name: uuid.NewString()}
++	template := auth.Resource{Type: "SandboxTemplate", Namespace: "team-a", Name: "desktop"}
++
++	t.Run("Given a Session whose creator may use sandboxes, when its Agent asks for a sandbox, assert that it is allowed", func(t *testing.T) {
++		policy := runtimeauth.NewAuthorizer(auth.NoopAuthorizer{}, store)
++		require.NoError(t, policy.Check(ctx, identity.Principal(), auth.VerbUpdate, sandbox))
++		require.NoError(t, policy.Check(ctx, identity.Principal(), auth.VerbGet, template))
++	})
++	t.Run("Given a Session whose creator may not use sandboxes, when its Agent asks for a sandbox, assert that it is refused", func(t *testing.T) {
++		policy := runtimeauth.NewAuthorizer(denyUsers{}, store)
++		require.Error(t, policy.Check(ctx, identity.Principal(), auth.VerbGet, sandbox))
++		require.Error(t, policy.Check(ctx, identity.Principal(), auth.VerbGet, template))
++	})
++	t.Run("Given any Session, when its Agent tries to change a SandboxTemplate, assert that it is refused", func(t *testing.T) {
++		policy := runtimeauth.NewAuthorizer(auth.NoopAuthorizer{}, store)
++		require.Error(t, policy.Check(ctx, identity.Principal(), auth.VerbUpdate, template))
++	})
++}
++
+ func TestActorPolicyDoesNotInheritOwnerPermissions(t *testing.T) {
+ 	issuer := jwttest.New(t)
+ 	verifier, err := substrate.NewActorJWTVerifier(t.Context(), issuer.URL, issuer.CAFile, substrate.RuntimeJWTAudience)
+@@ -63,7 +92,6 @@ func TestActorPolicyDoesNotInheritOwnerPermissions(t *testing.T) {
+ 			{"share", auth.VerbCreate, auth.Resource{Type: "SessionShare", Name: store.session.Id}, false},
+ 			{"own memory", auth.VerbList, auth.Resource{Type: "Memory", Name: "team-a/agent"}, true},
+ 			{"other memory", auth.VerbDelete, auth.Resource{Type: "Memory", Name: "team-a/other"}, false},
+-			{"sandbox", auth.VerbGet, auth.Resource{Type: "Sandbox", Name: store.session.Id}, false},
+ 			{"namespaces", auth.VerbGet, auth.Resource{Type: "SystemNamespaces"}, false},
+ 			{"unknown", auth.VerbGet, auth.Resource{Type: "Extension"}, false},
+ 		} {
 diff --git a/go/core/internal/sandboxdesktop/handler.go b/go/core/internal/sandboxdesktop/handler.go
 new file mode 100644
 index 00000000..9d1c86ab
@@ -350,6 +1115,71 @@ index 00000000..aa138aae
 +	}
 +	return conn, reader, response
 +}
+diff --git a/go/core/internal/service/sandbox/access_test.go b/go/core/internal/service/sandbox/access_test.go
+new file mode 100644
+index 00000000..3b500ff9
+--- /dev/null
++++ b/go/core/internal/service/sandbox/access_test.go
+@@ -0,0 +1,59 @@
++package sandbox
++
++import (
++	"testing"
++
++	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
++)
++
++func agentRef(name string) *apiv1.ResourceReference {
++	return &apiv1.ResourceReference{Namespace: "team", Name: name}
++}
++
++func TestAgentMayUse(t *testing.T) {
++	restrictedTo := func(agents ...*apiv1.ResourceReference) *apiv1.SandboxAgentAccess {
++		return &apiv1.SandboxAgentAccess{Restricted: true, Agents: agents}
++	}
++	scenarios := []struct {
++		name   string
++		access *apiv1.SandboxAgentAccess
++		agent  *apiv1.ResourceReference
++		want   bool
++	}{
++		{"Given a sandbox with no access setting, when any agent uses it, assert that it is admitted", nil, agentRef("helper"), true},
++		{"Given an unrestricted sandbox, when any agent uses it, assert that it is admitted", &apiv1.SandboxAgentAccess{}, agentRef("helper"), true},
++		{"Given a sandbox restricted to one agent, when that agent uses it, assert that it is admitted", restrictedTo(agentRef("operator")), agentRef("operator"), true},
++		{"Given a sandbox restricted to one agent, when another agent uses it, assert that it is refused", restrictedTo(agentRef("operator")), agentRef("helper"), false},
++		{"Given a sandbox restricted to an agent, when a same-named agent in another namespace uses it, assert that it is refused", restrictedTo(agentRef("operator")), &apiv1.ResourceReference{Namespace: "other", Name: "operator"}, false},
++		{"Given a sandbox restricted to no agents, when an agent uses it, assert that it is refused", restrictedTo(), agentRef("operator"), false},
++		{"Given a sandbox restricted to no agents, when its owner uses it directly, assert that the owner is admitted", restrictedTo(), nil, true},
++		{"Given a sandbox restricted to one agent, when its owner uses it directly, assert that the owner is admitted", restrictedTo(agentRef("operator")), nil, true},
++	}
++	for _, scenario := range scenarios {
++		t.Run(scenario.name, func(t *testing.T) {
++			if got := agentMayUse(scenario.access, scenario.agent); got != scenario.want {
++				t.Fatalf("agentMayUse = %v, want %v", got, scenario.want)
++			}
++		})
++	}
++}
++
++func TestAccessFor(t *testing.T) {
++	t.Run("Given a person, when they create an unrestricted sandbox, assert that no restriction is stored", func(t *testing.T) {
++		if got := accessFor(&apiv1.SandboxAgentAccess{}, nil); got != nil {
++			t.Fatalf("access = %v, want none", got)
++		}
++	})
++	t.Run("Given a person, when they create a sandbox restricted to two agents, assert that exactly those agents are stored", func(t *testing.T) {
++		got := accessFor(&apiv1.SandboxAgentAccess{Restricted: true, Agents: []*apiv1.ResourceReference{agentRef("a"), agentRef("b")}}, nil)
++		if !got.GetRestricted() || len(got.GetAgents()) != 2 || got.GetAgents()[0].GetName() != "a" || got.GetAgents()[1].GetName() != "b" {
++			t.Fatalf("access = %v", got)
++		}
++	})
++	t.Run("Given an agent, when it creates a restricted sandbox naming other agents, assert that only the creating agent is admitted", func(t *testing.T) {
++		got := accessFor(&apiv1.SandboxAgentAccess{Restricted: true, Agents: []*apiv1.ResourceReference{agentRef("someone-else")}}, agentRef("operator"))
++		if !got.GetRestricted() || len(got.GetAgents()) != 1 || got.GetAgents()[0].GetName() != "operator" {
++			t.Fatalf("access = %v, want only operator", got)
++		}
++	})
++}
 diff --git a/go/core/internal/service/sandbox/desktop.go b/go/core/internal/service/sandbox/desktop.go
 new file mode 100644
 index 00000000..b2b13a85
@@ -403,7 +1233,7 @@ index 00000000..b2b13a85
 +	return conn, nil
 +}
 diff --git a/go/core/internal/service/sandbox/guest.go b/go/core/internal/service/sandbox/guest.go
-index b3011002..f8f1228e 100644
+index b3011002..7062166b 100644
 --- a/go/core/internal/service/sandbox/guest.go
 +++ b/go/core/internal/service/sandbox/guest.go
 @@ -27,6 +27,9 @@ type GuestDialer struct {
@@ -436,10 +1266,19 @@ index b3011002..f8f1228e 100644
  	request, err := http.NewRequestWithContext(ctx, http.MethodPost, d.endpoint, nil)
  	if err != nil {
  		return nil, err
-@@ -57,15 +61,26 @@ func (d *GuestDialer) context(ctx context.Context, instance *apiv1.Sandbox, revi
- 	if err := d.authenticator.UpstreamAuth(request, session, ""); err != nil {
- 		return nil, err
+@@ -54,18 +58,34 @@ func (d *GuestDialer) context(ctx context.Context, instance *apiv1.Sandbox, revi
+ 	if !ok {
+ 		return nil, serviceerrors.NewUnauthenticated("Guest access requires authentication", nil)
  	}
+-	if err := d.authenticator.UpstreamAuth(request, session, ""); err != nil {
++	// A person's credential is forwarded as before. A runtime caller has only
++	// its Actor JWT, which must never leave the controller: the sandbox service
++	// has already authorized it, and the router trusts the controller itself.
++	if session.Principal().RuntimeBinding == nil {
++		if err := d.authenticator.UpstreamAuth(request, session, ""); err != nil {
++			return nil, err
++		}
++	}
 +	request.Header.Set("ate-target-actor", revision.ActorTemplateAtespace+"/"+substrate.ActorName(instance.Id))
 +	return request.Header, nil
 +}
@@ -449,8 +1288,8 @@ index b3011002..f8f1228e 100644
 +func (d *GuestDialer) context(ctx context.Context, instance *apiv1.Sandbox, revision *database.SandboxRevision) (context.Context, error) {
 +	header, err := d.headers(ctx, instance, revision)
 +	if err != nil {
-+		return nil, err
-+	}
+ 		return nil, err
+ 	}
  	md := metadata.MD{}
 -	for key, values := range request.Header {
 +	for key, values := range header {
@@ -466,7 +1305,7 @@ index b3011002..f8f1228e 100644
  	if err := uuid.Validate(id); err != nil {
  		return nil, nil, serviceerrors.NewInvalidArgument("Sandbox ID must be a UUID", err)
  	}
-@@ -80,6 +95,14 @@ func (s *Service) guestAccess(ctx context.Context, id string, verb auth.Verb) (c
+@@ -80,6 +100,14 @@ func (s *Service) guestAccess(ctx context.Context, id string, verb auth.Verb) (c
  	if err != nil {
  		return nil, nil, serviceerrors.NewUnavailable("Cannot resolve sandbox runtime", err)
  	}
@@ -481,6 +1320,157 @@ index b3011002..f8f1228e 100644
  	guestCtx, err := s.config.Guests.context(ctx, instance, revision)
  	if err != nil {
  		return nil, nil, err
+diff --git a/go/core/internal/service/sandbox/service.go b/go/core/internal/service/sandbox/service.go
+index 5aada6d0..9278729b 100644
+--- a/go/core/internal/service/sandbox/service.go
++++ b/go/core/internal/service/sandbox/service.go
+@@ -31,6 +31,9 @@ type Config struct {
+ 	DefaultTTL             time.Duration
+ 	MaxTTL                 time.Duration
+ 	ExpirationPollInterval time.Duration
++	// CallingAgent names the Agent behind a verified runtime caller. Without it
++	// runtime callers are refused.
++	CallingAgent func(context.Context) (*apiv1.ResourceReference, error)
+ }
+ 
+ type Service struct {
+@@ -59,11 +62,67 @@ func (s *Service) principal(ctx context.Context, verb auth.Verb, resource auth.R
+ 	return principal, nil
+ }
+ 
++// caller is whose sandboxes a request works on, and which Agent, if any, is
++// acting. A person calling directly has no agent.
++type caller struct {
++	principal auth.Principal
++	owner     string
++	agent     *apiv1.ResourceReference
++}
++
++// caller authorizes the request and resolves it to a sandbox owner. A verified
++// runtime acts for the creator of its Session, as the Agent that Session runs;
++// neither comes from anything the runtime sent.
++func (s *Service) caller(ctx context.Context, verb auth.Verb, resource auth.Resource) (caller, error) {
++	principal, err := s.principal(ctx, verb, resource)
++	if err != nil {
++		return caller{}, err
++	}
++	if principal.RuntimeBinding == nil {
++		return caller{principal: principal, owner: principal.ID}, nil
++	}
++	if s.config.CallingAgent == nil || principal.RuntimeBinding.CreatorID == "" {
++		return caller{}, serviceerrors.NewPermissionDenied("Sandbox access denied", nil)
++	}
++	agent, err := s.config.CallingAgent(ctx)
++	if err != nil || agent.GetNamespace() == "" || agent.GetName() == "" {
++		return caller{}, serviceerrors.NewPermissionDenied("Sandbox access denied", err)
++	}
++	return caller{principal: principal, owner: principal.RuntimeBinding.CreatorID, agent: agent}, nil
++}
++
++// agentMayUse reports whether agent may use a sandbox with this access. A nil
++// agent is the owner calling directly, who always may.
++func agentMayUse(access *apiv1.SandboxAgentAccess, agent *apiv1.ResourceReference) bool {
++	if agent == nil || !access.GetRestricted() {
++		return true
++	}
++	for _, allowed := range access.GetAgents() {
++		if allowed.GetNamespace() == agent.GetNamespace() && allowed.GetName() == agent.GetName() {
++			return true
++		}
++	}
++	return false
++}
++
++// accessFor returns the access a new sandbox is created with. An agent cannot
++// admit other agents: a restricted sandbox it creates admits only itself.
++func accessFor(requested *apiv1.SandboxAgentAccess, agent *apiv1.ResourceReference) *apiv1.SandboxAgentAccess {
++	if !requested.GetRestricted() {
++		return nil
++	}
++	if agent != nil {
++		return &apiv1.SandboxAgentAccess{Restricted: true, Agents: []*apiv1.ResourceReference{proto.CloneOf(agent)}}
++	}
++	return proto.CloneOf(requested)
++}
++
+ func (s *Service) Create(ctx context.Context, request *apiv1.CreateSandboxRequest) (*apiv1.Sandbox, error) {
+-	principal, err := s.principal(ctx, auth.VerbCreate, auth.Resource{Type: "Sandbox"})
++	who, err := s.caller(ctx, auth.VerbCreate, auth.Resource{Type: "Sandbox"})
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	principal := who.principal
+ 	ref := request.GetSandboxTemplate()
+ 	template := &v1alpha3.SandboxTemplate{}
+ 	err = s.config.Kube.Get(ctx, types.NamespacedName{Namespace: ref.GetNamespace(), Name: ref.GetName()}, template)
+@@ -95,7 +154,8 @@ func (s *Service) Create(ctx context.Context, request *apiv1.CreateSandboxReques
+ 		return nil, err
+ 	}
+ 	instance, _, err := s.config.Store.CreateSandbox(ctx, &apiv1.Sandbox{
+-		Id: id.String(), Creator: principal.ID, Name: request.Name, SandboxTemplate: ref,
++		Id: id.String(), Creator: who.owner, Name: request.Name, SandboxTemplate: ref,
++		AgentAccess: accessFor(request.GetAgentAccess(), who.agent),
+ 	}, request.RequestId, database.SandboxCreateOptions{RequestHash: hash, TemplateUID: string(template.UID), TTL: ttl})
+ 	if errors.Is(err, database.ErrNotFound) {
+ 		return nil, serviceerrors.NewFailedPrecondition("SandboxTemplate has no prepared revision", err)
+@@ -107,12 +167,19 @@ func (s *Service) Create(ctx context.Context, request *apiv1.CreateSandboxReques
+ }
+ 
+ func (s *Service) authorized(ctx context.Context, id string, verb auth.Verb) (*apiv1.Sandbox, error) {
+-	principal, err := s.principal(ctx, verb, auth.Resource{Type: "Sandbox", Name: id})
++	who, err := s.caller(ctx, verb, auth.Resource{Type: "Sandbox", Name: id})
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	instance, err := s.config.Store.GetSandbox(ctx, id, principal.ID)
+-	return instance, sandboxError(err)
++	instance, err := s.config.Store.GetSandbox(ctx, id, who.owner)
++	if err != nil {
++		return nil, sandboxError(err)
++	}
++	// An agent that is not admitted learns nothing, not even that it exists.
++	if !agentMayUse(instance.GetAgentAccess(), who.agent) {
++		return nil, sandboxError(database.ErrNotFound)
++	}
++	return instance, nil
+ }
+ 
+ func (s *Service) Get(ctx context.Context, id string) (*apiv1.Sandbox, error) {
+@@ -120,7 +187,7 @@ func (s *Service) Get(ctx context.Context, id string) (*apiv1.Sandbox, error) {
+ }
+ 
+ func (s *Service) List(ctx context.Context, request *apiv1.ListSandboxesRequest) (*apiv1.ListSandboxesResponse, error) {
+-	principal, err := s.principal(ctx, auth.VerbList, auth.Resource{Type: "Sandbox"})
++	who, err := s.caller(ctx, auth.VerbList, auth.Resource{Type: "Sandbox"})
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -142,15 +209,22 @@ func (s *Service) List(ctx context.Context, request *apiv1.ListSandboxesRequest)
+ 		}
+ 		after = string(decoded)
+ 	}
+-	instances, err := s.config.Store.ListSandboxes(ctx, principal.ID, after, limit+1, request.SandboxTemplate)
++	instances, err := s.config.Store.ListSandboxes(ctx, who.owner, after, limit+1, request.SandboxTemplate)
+ 	if err != nil {
+ 		return nil, sandboxError(err)
+ 	}
+-	response := &apiv1.ListSandboxesResponse{Sandboxes: instances, Page: &apiv1.PageResponse{}}
++	response := &apiv1.ListSandboxesResponse{Page: &apiv1.PageResponse{}}
+ 	if len(instances) > limit {
+-		response.Sandboxes = instances[:limit]
++		instances = instances[:limit]
+ 		response.Page.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte(instances[limit-1].Id))
+ 	}
++	// The page is cut on what the owner has, then filtered: an agent may get a
++	// short page, never a sandbox it is not admitted to.
++	for _, instance := range instances {
++		if agentMayUse(instance.GetAgentAccess(), who.agent) {
++			response.Sandboxes = append(response.Sandboxes, instance)
++		}
++	}
+ 	return response, nil
+ }
+ 
 diff --git a/go/core/internal/substrate/router.go b/go/core/internal/substrate/router.go
 index dcb69b6a..7ed3beba 100644
 --- a/go/core/internal/substrate/router.go
@@ -654,10 +1644,18 @@ index 00000000..ea8e7e49
 +	})
 +}
 diff --git a/go/core/pkg/app/app.go b/go/core/pkg/app/app.go
-index 012f9f7c..52c43035 100644
+index 012f9f7c..cd1b9c9a 100644
 --- a/go/core/pkg/app/app.go
 +++ b/go/core/pkg/app/app.go
-@@ -55,6 +55,7 @@ import (
+@@ -44,6 +44,7 @@ import (
+ 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
+ 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+ 
++	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
+ 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
+ 	kagentv1alpha3 "github.com/kagent-dev/kagent/go/api/v1alpha3"
+ 	"github.com/kagent-dev/kagent/go/core/internal/a2agateway"
+@@ -55,6 +56,7 @@ import (
  	authimpl "github.com/kagent-dev/kagent/go/core/internal/httpserver/auth"
  	"github.com/kagent-dev/kagent/go/core/internal/mcp"
  	"github.com/kagent-dev/kagent/go/core/internal/runtimeauth"
@@ -665,7 +1663,23 @@ index 012f9f7c..52c43035 100644
  	"github.com/kagent-dev/kagent/go/core/internal/service/agentidentity"
  	"github.com/kagent-dev/kagent/go/core/internal/service/bootstrap"
  	"github.com/kagent-dev/kagent/go/core/internal/service/checkpoint"
-@@ -476,6 +477,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
+@@ -436,7 +438,14 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
+ 	if err := manager.Add(preparation); err != nil {
+ 		return err
+ 	}
+-	sandboxes, err := sandboxservice.NewService(sandboxservice.Config{Store: store, Kube: manager.GetClient(), Authorizer: authorizer, Actors: actors, Guests: guests,
++	callingAgent := func(ctx context.Context) (*apiv1.ResourceReference, error) {
++		session, err := runtimeauth.Session(ctx, store)
++		if err != nil {
++			return nil, err
++		}
++		return session.GetAgent().GetRef(), nil
++	}
++	sandboxes, err := sandboxservice.NewService(sandboxservice.Config{Store: store, Kube: manager.GetClient(), Authorizer: authorizer, Actors: actors, Guests: guests, CallingAgent: callingAgent,
+ 		DefaultTTL: cfg.GetSandboxes().GetDefaultTtl().AsDuration(), MaxTTL: cfg.GetSandboxes().GetMaxTtl().AsDuration(), ExpirationPollInterval: cfg.GetSandboxes().GetExpirationInterval().AsDuration()})
+ 	if err != nil {
+ 		return err
+@@ -476,6 +485,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
  	}
  	mux.Handle("/mcp", otelhttp.NewHandler(auth.AuthnMiddleware(authenticator)(mcpHandler), "/mcp"))
  	mux.Handle(a2agateway.HTTPPathPrefix, otelhttp.NewHandler(a2agateway.NewHTTPHandler(gateway, authenticator, store), a2agateway.HTTPPathPrefix))
@@ -673,3 +1687,41 @@ index 012f9f7c..52c43035 100644
  	server, err := grpcserver.New(grpcserver.Config{
  		MethodPolicies:        policies,
  		RegisterServices:      opts.GRPCServices,
+diff --git a/proto/kagent/api/v1/sandboxes.proto b/proto/kagent/api/v1/sandboxes.proto
+index 92e32c75..8c472b29 100644
+--- a/proto/kagent/api/v1/sandboxes.proto
++++ b/proto/kagent/api/v1/sandboxes.proto
+@@ -42,6 +42,23 @@ message Sandbox {
+   google.protobuf.Timestamp created_at = 9;
+   google.protobuf.Timestamp updated_at = 10;
+   google.protobuf.Timestamp expires_at = 11;
++  // Which agents may use this sandbox. Unset means every agent acting for the creator.
++  SandboxAgentAccess agent_access = 12;
++}
++
++// SandboxAgentAccess selects which agents may use a sandbox when they act for
++// its creator. The creator may always use it directly. It never widens access
++// to another user.
++message SandboxAgentAccess {
++  option (buf.validate.message).cel = {
++    id: "sandbox_agent_access.agents_require_restricted"
++    message: "agents may be listed only when restricted is true"
++    expression: "this.restricted || size(this.agents) == 0"
++  };
++  // False admits every agent acting for the creator. True admits only the
++  // listed agents; an empty list admits none.
++  bool restricted = 1;
++  repeated ResourceReference agents = 2 [(buf.validate.field).repeated.max_items = 32];
+ }
+ 
+ message CreateSandboxRequest {
+@@ -56,6 +73,9 @@ message CreateSandboxRequest {
+     gte: {seconds: 1}
+     lte: {seconds: 86400}
+   }];
++  // Omission admits every agent acting for the creator. An agent that creates
++  // a restricted sandbox is always the only agent admitted.
++  SandboxAgentAccess agent_access = 5;
+ }
+ message CreateSandboxResponse {
+   Sandbox sandbox = 1;

@@ -295,13 +295,42 @@ A sandbox belongs to one identity. Every path above checks it:
 - An agent calling the sandbox tools acts as the person talking to it. That is
   why the agent finds the person's sandbox, and why a sandbox the agent creates
   appears on that person's Sandboxes page.
-- A sandbox is not tied to an agent. Two agents the same person talks to see
-  the same sandboxes.
+- By default a sandbox is not tied to an agent: every agent the person talks to
+  sees it. A sandbox can instead be restricted, at creation, to a list of
+  agents. See [agent access](#agent-access) below.
 - Agent share links grant no sandbox access, so the shared-conversation page has
   no desktop panel.
 
 In this lab kagent runs in `insecure` auth mode and everyone is
 `admin@kagent.dev`. The ownership model is real; the identities are not.
+
+### Agent access
+
+```mermaid
+flowchart LR
+    A["Agent runtime"] -- "MCP call with any<br/>Authorization header" --> EG["Egress gateway"]
+    EG -- "header replaced by the<br/>agent's signed token" --> C["Controller"]
+    C -- "verify token, load conversation" --> ID["owner = conversation's creator<br/>agent = the Agent it runs"]
+    ID --> S{"Sandbox service"}
+    S -- "owned by owner AND<br/>agent admitted" --> OK["allowed"]
+    S -- "otherwise" --> NO["not found"]
+    P["Person (UI, CLI)"] -- "own identity" --> S
+```
+
+A sandbox stores `agent_access`: unrestricted, or restricted to a list of
+agents. The sandbox service resolves every caller to an owner and, for an agent,
+to the Agent it is. A person is admitted to their own sandboxes always. An agent
+is admitted to its owner's sandboxes that are unrestricted or that list it. The
+check sits in the one function every sandbox operation goes through, so listing,
+reading, lifecycle, processes, files and the desktop relay are all covered.
+
+An agent's permission is never wider than its owner's: the authorizer asks the
+question as the owner first, and the access list can only narrow the answer.
+
+This reverses one upstream decision on purpose. kagent's authorizer refused
+verified agent callers any sandbox access, expecting agents to reach sandboxes
+with the user's own credentials. That model cannot tell agents apart, which is
+exactly what an access list needs.
 
 ## What already existed, and what this lab adds
 
@@ -324,6 +353,7 @@ Added to kagent by the patch in [`patches/`](../patches):
 | `ActorPortDialer` | `go/core/internal/substrate/router.go` | Dials the router on 8444 with the existing TLS config and performs the `CONNECT` handshake |
 | `Service.DialDesktop` | `go/core/internal/service/sandbox/desktop.go` | Authorizes the caller for the sandbox, then opens a tunnel to the fixed desktop port 6080 |
 | Relay handler | `go/core/internal/sandboxdesktop/handler.go` | `GET /api/sandboxes/{id}/vnc`: authenticates, checks the origin, and reverse-proxies one WebSocket over the tunnel |
+| Agent access | `proto/kagent/api/v1/sandboxes.proto`, `go/core/internal/service/sandbox/service.go`, `go/core/internal/runtimeauth/authorizer.go` | `agent_access` on a sandbox; the service resolves the calling Agent and applies it; verified agent callers may use sandboxes as far as their owner may |
 | Annotation key | `go/api/v1alpha3/sandboxtemplate_types.go` | `kagent.dev/desktop: "true"` marks a template as desktop-capable for the UI |
 | Sandboxes page | `ui/src/pages/sandboxes/` | List, create and delete sandboxes; open a desktop |
 | Desktop viewer | `ui/src/components/sandbox-desktop/` | noVNC session, Watching / I'm driving, clipboard, fullscreen |
@@ -337,8 +367,10 @@ Added outside kagent, in this repository:
 | `SandboxTemplate`, `EgressPolicy`, and the `desktop-operator` agent | [`manifests/`](../manifests) |
 | Install and verification scripts | [`scripts/`](../scripts) |
 
-No change to CRDs, protobuf, SQL, Helm templates, nginx config, the sandbox
-guest, or Substrate.
+The protobuf API gains one message and two fields (sandbox agent access). No
+change to CRDs, SQL, Helm templates, nginx config, the sandbox guest, or
+Substrate. The access setting needs no migration: a sandbox's record is stored
+as its whole protobuf message.
 
 ## Design decisions
 
@@ -436,4 +468,5 @@ This follows the boundaries in kagent's `AGENTS.md`:
 - The **sandbox service** owns authorization, state and expiry checks, as it
   does for process and file calls.
 - The **Substrate client package** owns how the router is dialed.
-- Nothing was added to the **store**, the **CRDs** or the **protobuf API**.
+- Nothing was added to the **store** or the **CRDs**. The **protobuf API** gains
+  the sandbox agent access message; the rule itself lives in the sandbox service.

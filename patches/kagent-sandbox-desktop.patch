@@ -1,3 +1,610 @@
+diff --git a/go/api/gen/kagent/api/v1/sandboxes.pb.go b/go/api/gen/kagent/api/v1/sandboxes.pb.go
+index 30dd2168..310e56a4 100644
+--- a/go/api/gen/kagent/api/v1/sandboxes.pb.go
++++ b/go/api/gen/kagent/api/v1/sandboxes.pb.go
+@@ -37,8 +37,10 @@ type Sandbox struct {
+ 	CreatedAt        *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+ 	UpdatedAt        *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+ 	ExpiresAt        *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+-	unknownFields    protoimpl.UnknownFields
+-	sizeCache        protoimpl.SizeCache
++	// Which agents may use this sandbox. Unset means every agent acting for the creator.
++	AgentAccess   *SandboxAgentAccess `protobuf:"bytes,12,opt,name=agent_access,json=agentAccess,proto3" json:"agent_access,omitempty"`
++	unknownFields protoimpl.UnknownFields
++	sizeCache     protoimpl.SizeCache
+ }
+ 
+ func (x *Sandbox) Reset() {
+@@ -148,20 +150,87 @@ func (x *Sandbox) GetExpiresAt() *timestamppb.Timestamp {
+ 	return nil
+ }
+ 
++func (x *Sandbox) GetAgentAccess() *SandboxAgentAccess {
++	if x != nil {
++		return x.AgentAccess
++	}
++	return nil
++}
++
++// SandboxAgentAccess selects which agents may use a sandbox when they act for
++// its creator. The creator may always use it directly. It never widens access
++// to another user.
++type SandboxAgentAccess struct {
++	state protoimpl.MessageState `protogen:"open.v1"`
++	// False admits every agent acting for the creator. True admits only the
++	// listed agents; an empty list admits none.
++	Restricted    bool                 `protobuf:"varint,1,opt,name=restricted,proto3" json:"restricted,omitempty"`
++	Agents        []*ResourceReference `protobuf:"bytes,2,rep,name=agents,proto3" json:"agents,omitempty"`
++	unknownFields protoimpl.UnknownFields
++	sizeCache     protoimpl.SizeCache
++}
++
++func (x *SandboxAgentAccess) Reset() {
++	*x = SandboxAgentAccess{}
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[1]
++	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++	ms.StoreMessageInfo(mi)
++}
++
++func (x *SandboxAgentAccess) String() string {
++	return protoimpl.X.MessageStringOf(x)
++}
++
++func (*SandboxAgentAccess) ProtoMessage() {}
++
++func (x *SandboxAgentAccess) ProtoReflect() protoreflect.Message {
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[1]
++	if x != nil {
++		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++		if ms.LoadMessageInfo() == nil {
++			ms.StoreMessageInfo(mi)
++		}
++		return ms
++	}
++	return mi.MessageOf(x)
++}
++
++// Deprecated: Use SandboxAgentAccess.ProtoReflect.Descriptor instead.
++func (*SandboxAgentAccess) Descriptor() ([]byte, []int) {
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{1}
++}
++
++func (x *SandboxAgentAccess) GetRestricted() bool {
++	if x != nil {
++		return x.Restricted
++	}
++	return false
++}
++
++func (x *SandboxAgentAccess) GetAgents() []*ResourceReference {
++	if x != nil {
++		return x.Agents
++	}
++	return nil
++}
++
+ type CreateSandboxRequest struct {
+ 	state           protoimpl.MessageState `protogen:"open.v1"`
+ 	SandboxTemplate *ResourceReference     `protobuf:"bytes,1,opt,name=sandbox_template,json=sandboxTemplate,proto3" json:"sandbox_template,omitempty"`
+ 	RequestId       string                 `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+ 	Name            string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+ 	// Omission uses the operator's default. Lifetime is not extended by activity.
+-	Ttl           *durationpb.Duration `protobuf:"bytes,4,opt,name=ttl,proto3" json:"ttl,omitempty"`
++	Ttl *durationpb.Duration `protobuf:"bytes,4,opt,name=ttl,proto3" json:"ttl,omitempty"`
++	// Omission admits every agent acting for the creator. An agent that creates
++	// a restricted sandbox is always the only agent admitted.
++	AgentAccess   *SandboxAgentAccess `protobuf:"bytes,5,opt,name=agent_access,json=agentAccess,proto3" json:"agent_access,omitempty"`
+ 	unknownFields protoimpl.UnknownFields
+ 	sizeCache     protoimpl.SizeCache
+ }
+ 
+ func (x *CreateSandboxRequest) Reset() {
+ 	*x = CreateSandboxRequest{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[1]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[2]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -173,7 +242,7 @@ func (x *CreateSandboxRequest) String() string {
+ func (*CreateSandboxRequest) ProtoMessage() {}
+ 
+ func (x *CreateSandboxRequest) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[1]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[2]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -186,7 +255,7 @@ func (x *CreateSandboxRequest) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use CreateSandboxRequest.ProtoReflect.Descriptor instead.
+ func (*CreateSandboxRequest) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{1}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{2}
+ }
+ 
+ func (x *CreateSandboxRequest) GetSandboxTemplate() *ResourceReference {
+@@ -217,6 +286,13 @@ func (x *CreateSandboxRequest) GetTtl() *durationpb.Duration {
+ 	return nil
+ }
+ 
++func (x *CreateSandboxRequest) GetAgentAccess() *SandboxAgentAccess {
++	if x != nil {
++		return x.AgentAccess
++	}
++	return nil
++}
++
+ type CreateSandboxResponse struct {
+ 	state         protoimpl.MessageState `protogen:"open.v1"`
+ 	Sandbox       *Sandbox               `protobuf:"bytes,1,opt,name=sandbox,proto3" json:"sandbox,omitempty"`
+@@ -226,7 +302,7 @@ type CreateSandboxResponse struct {
+ 
+ func (x *CreateSandboxResponse) Reset() {
+ 	*x = CreateSandboxResponse{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[2]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[3]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -238,7 +314,7 @@ func (x *CreateSandboxResponse) String() string {
+ func (*CreateSandboxResponse) ProtoMessage() {}
+ 
+ func (x *CreateSandboxResponse) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[2]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[3]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -251,7 +327,7 @@ func (x *CreateSandboxResponse) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use CreateSandboxResponse.ProtoReflect.Descriptor instead.
+ func (*CreateSandboxResponse) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{2}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{3}
+ }
+ 
+ func (x *CreateSandboxResponse) GetSandbox() *Sandbox {
+@@ -270,7 +346,7 @@ type GetSandboxRequest struct {
+ 
+ func (x *GetSandboxRequest) Reset() {
+ 	*x = GetSandboxRequest{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[3]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[4]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -282,7 +358,7 @@ func (x *GetSandboxRequest) String() string {
+ func (*GetSandboxRequest) ProtoMessage() {}
+ 
+ func (x *GetSandboxRequest) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[3]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[4]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -295,7 +371,7 @@ func (x *GetSandboxRequest) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use GetSandboxRequest.ProtoReflect.Descriptor instead.
+ func (*GetSandboxRequest) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{3}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{4}
+ }
+ 
+ func (x *GetSandboxRequest) GetSandboxId() string {
+@@ -314,7 +390,7 @@ type GetSandboxResponse struct {
+ 
+ func (x *GetSandboxResponse) Reset() {
+ 	*x = GetSandboxResponse{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[4]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[5]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -326,7 +402,7 @@ func (x *GetSandboxResponse) String() string {
+ func (*GetSandboxResponse) ProtoMessage() {}
+ 
+ func (x *GetSandboxResponse) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[4]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[5]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -339,7 +415,7 @@ func (x *GetSandboxResponse) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use GetSandboxResponse.ProtoReflect.Descriptor instead.
+ func (*GetSandboxResponse) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{4}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{5}
+ }
+ 
+ func (x *GetSandboxResponse) GetSandbox() *Sandbox {
+@@ -359,7 +435,7 @@ type ListSandboxesRequest struct {
+ 
+ func (x *ListSandboxesRequest) Reset() {
+ 	*x = ListSandboxesRequest{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[5]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[6]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -371,7 +447,7 @@ func (x *ListSandboxesRequest) String() string {
+ func (*ListSandboxesRequest) ProtoMessage() {}
+ 
+ func (x *ListSandboxesRequest) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[5]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[6]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -384,7 +460,7 @@ func (x *ListSandboxesRequest) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use ListSandboxesRequest.ProtoReflect.Descriptor instead.
+ func (*ListSandboxesRequest) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{5}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{6}
+ }
+ 
+ func (x *ListSandboxesRequest) GetPage() *PageRequest {
+@@ -411,7 +487,7 @@ type ListSandboxesResponse struct {
+ 
+ func (x *ListSandboxesResponse) Reset() {
+ 	*x = ListSandboxesResponse{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[6]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[7]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -423,7 +499,7 @@ func (x *ListSandboxesResponse) String() string {
+ func (*ListSandboxesResponse) ProtoMessage() {}
+ 
+ func (x *ListSandboxesResponse) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[6]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[7]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -436,7 +512,7 @@ func (x *ListSandboxesResponse) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use ListSandboxesResponse.ProtoReflect.Descriptor instead.
+ func (*ListSandboxesResponse) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{6}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{7}
+ }
+ 
+ func (x *ListSandboxesResponse) GetSandboxes() []*Sandbox {
+@@ -462,7 +538,7 @@ type SuspendSandboxRequest struct {
+ 
+ func (x *SuspendSandboxRequest) Reset() {
+ 	*x = SuspendSandboxRequest{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[7]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[8]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -474,7 +550,7 @@ func (x *SuspendSandboxRequest) String() string {
+ func (*SuspendSandboxRequest) ProtoMessage() {}
+ 
+ func (x *SuspendSandboxRequest) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[7]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[8]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -487,7 +563,7 @@ func (x *SuspendSandboxRequest) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use SuspendSandboxRequest.ProtoReflect.Descriptor instead.
+ func (*SuspendSandboxRequest) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{7}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{8}
+ }
+ 
+ func (x *SuspendSandboxRequest) GetSandboxId() string {
+@@ -506,7 +582,7 @@ type SuspendSandboxResponse struct {
+ 
+ func (x *SuspendSandboxResponse) Reset() {
+ 	*x = SuspendSandboxResponse{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[8]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[9]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -518,7 +594,7 @@ func (x *SuspendSandboxResponse) String() string {
+ func (*SuspendSandboxResponse) ProtoMessage() {}
+ 
+ func (x *SuspendSandboxResponse) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[8]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[9]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -531,7 +607,7 @@ func (x *SuspendSandboxResponse) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use SuspendSandboxResponse.ProtoReflect.Descriptor instead.
+ func (*SuspendSandboxResponse) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{8}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{9}
+ }
+ 
+ func (x *SuspendSandboxResponse) GetSandbox() *Sandbox {
+@@ -550,7 +626,7 @@ type ResumeSandboxRequest struct {
+ 
+ func (x *ResumeSandboxRequest) Reset() {
+ 	*x = ResumeSandboxRequest{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[9]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[10]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -562,7 +638,7 @@ func (x *ResumeSandboxRequest) String() string {
+ func (*ResumeSandboxRequest) ProtoMessage() {}
+ 
+ func (x *ResumeSandboxRequest) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[9]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[10]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -575,7 +651,7 @@ func (x *ResumeSandboxRequest) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use ResumeSandboxRequest.ProtoReflect.Descriptor instead.
+ func (*ResumeSandboxRequest) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{9}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{10}
+ }
+ 
+ func (x *ResumeSandboxRequest) GetSandboxId() string {
+@@ -594,7 +670,7 @@ type ResumeSandboxResponse struct {
+ 
+ func (x *ResumeSandboxResponse) Reset() {
+ 	*x = ResumeSandboxResponse{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[10]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[11]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -606,7 +682,7 @@ func (x *ResumeSandboxResponse) String() string {
+ func (*ResumeSandboxResponse) ProtoMessage() {}
+ 
+ func (x *ResumeSandboxResponse) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[10]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[11]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -619,7 +695,7 @@ func (x *ResumeSandboxResponse) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use ResumeSandboxResponse.ProtoReflect.Descriptor instead.
+ func (*ResumeSandboxResponse) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{10}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{11}
+ }
+ 
+ func (x *ResumeSandboxResponse) GetSandbox() *Sandbox {
+@@ -638,7 +714,7 @@ type DeleteSandboxRequest struct {
+ 
+ func (x *DeleteSandboxRequest) Reset() {
+ 	*x = DeleteSandboxRequest{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[11]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[12]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -650,7 +726,7 @@ func (x *DeleteSandboxRequest) String() string {
+ func (*DeleteSandboxRequest) ProtoMessage() {}
+ 
+ func (x *DeleteSandboxRequest) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[11]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[12]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -663,7 +739,7 @@ func (x *DeleteSandboxRequest) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use DeleteSandboxRequest.ProtoReflect.Descriptor instead.
+ func (*DeleteSandboxRequest) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{11}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{12}
+ }
+ 
+ func (x *DeleteSandboxRequest) GetSandboxId() string {
+@@ -682,7 +758,7 @@ type DeleteSandboxResponse struct {
+ 
+ func (x *DeleteSandboxResponse) Reset() {
+ 	*x = DeleteSandboxResponse{}
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[12]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[13]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -694,7 +770,7 @@ func (x *DeleteSandboxResponse) String() string {
+ func (*DeleteSandboxResponse) ProtoMessage() {}
+ 
+ func (x *DeleteSandboxResponse) ProtoReflect() protoreflect.Message {
+-	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[12]
++	mi := &file_kagent_api_v1_sandboxes_proto_msgTypes[13]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -707,7 +783,7 @@ func (x *DeleteSandboxResponse) ProtoReflect() protoreflect.Message {
+ 
+ // Deprecated: Use DeleteSandboxResponse.ProtoReflect.Descriptor instead.
+ func (*DeleteSandboxResponse) Descriptor() ([]byte, []int) {
+-	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{12}
++	return file_kagent_api_v1_sandboxes_proto_rawDescGZIP(), []int{13}
+ }
+ 
+ func (x *DeleteSandboxResponse) GetSandbox() *Sandbox {
+@@ -721,7 +797,7 @@ var File_kagent_api_v1_sandboxes_proto protoreflect.FileDescriptor
+ 
+ const file_kagent_api_v1_sandboxes_proto_rawDesc = "" +
+ 	"\n" +
+-	"\x1dkagent/api/v1/sandboxes.proto\x12\rkagent.api.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1akagent/api/v1/common.proto\x1a\x1bkagent/api/v1/runtime.proto\x1a\x1ckagent/api/v1/sessions.proto\"\x96\x04\n" +
++	"\x1dkagent/api/v1/sandboxes.proto\x12\rkagent.api.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1akagent/api/v1/common.proto\x1a\x1bkagent/api/v1/runtime.proto\x1a\x1ckagent/api/v1/sessions.proto\"\xdc\x04\n" +
+ 	"\aSandbox\x12\x0e\n" +
+ 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
+ 	"\acreator\x18\x02 \x01(\tR\acreator\x12K\n" +
+@@ -737,7 +813,14 @@ const file_kagent_api_v1_sandboxes_proto_rawDesc = "" +
+ 	"updated_at\x18\n" +
+ 	" \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x129\n" +
+ 	"\n" +
+-	"expires_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"\xf3\x01\n" +
++	"expires_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12D\n" +
++	"\fagent_access\x18\f \x01(\v2!.kagent.api.v1.SandboxAgentAccessR\vagentAccess\"\x90\x02\n" +
++	"\x12SandboxAgentAccess\x12\x1e\n" +
++	"\n" +
++	"restricted\x18\x01 \x01(\bR\n" +
++	"restricted\x12B\n" +
++	"\x06agents\x18\x02 \x03(\v2 .kagent.api.v1.ResourceReferenceB\b\xbaH\x05\x92\x01\x02\x10 R\x06agents:\x95\x01\xbaH\x91\x01\x1a\x8e\x01\n" +
++	".sandbox_agent_access.agents_require_restricted\x121agents may be listed only when restricted is true\x1a)this.restricted || size(this.agents) == 0\"\xb9\x02\n" +
+ 	"\x14CreateSandboxRequest\x12S\n" +
+ 	"\x10sandbox_template\x18\x01 \x01(\v2 .kagent.api.v1.ResourceReferenceB\x06\xbaH\x03\xc8\x01\x01R\x0fsandboxTemplate\x12)\n" +
+ 	"\n" +
+@@ -745,7 +828,8 @@ const file_kagent_api_v1_sandboxes_proto_rawDesc = "" +
+ 	"\xbaH\ar\x05\x10\x01\x18\x80\x01R\trequestId\x12\x1c\n" +
+ 	"\x04name\x18\x03 \x01(\tB\b\xbaH\x05r\x03\x18\xc8\x01R\x04name\x12=\n" +
+ 	"\x03ttl\x18\x04 \x01(\v2\x19.google.protobuf.DurationB\x10\xbaH\r\xaa\x01\n" +
+-	"\"\x04\b\x80\xa3\x052\x02\b\x01R\x03ttl\"I\n" +
++	"\"\x04\b\x80\xa3\x052\x02\b\x01R\x03ttl\x12D\n" +
++	"\fagent_access\x18\x05 \x01(\v2!.kagent.api.v1.SandboxAgentAccessR\vagentAccess\"I\n" +
+ 	"\x15CreateSandboxResponse\x120\n" +
+ 	"\asandbox\x18\x01 \x01(\v2\x16.kagent.api.v1.SandboxR\asandbox\"<\n" +
+ 	"\x11GetSandboxRequest\x12'\n" +
+@@ -795,66 +879,70 @@ func file_kagent_api_v1_sandboxes_proto_rawDescGZIP() []byte {
+ 	return file_kagent_api_v1_sandboxes_proto_rawDescData
+ }
+ 
+-var file_kagent_api_v1_sandboxes_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
++var file_kagent_api_v1_sandboxes_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+ var file_kagent_api_v1_sandboxes_proto_goTypes = []any{
+ 	(*Sandbox)(nil),                // 0: kagent.api.v1.Sandbox
+-	(*CreateSandboxRequest)(nil),   // 1: kagent.api.v1.CreateSandboxRequest
+-	(*CreateSandboxResponse)(nil),  // 2: kagent.api.v1.CreateSandboxResponse
+-	(*GetSandboxRequest)(nil),      // 3: kagent.api.v1.GetSandboxRequest
+-	(*GetSandboxResponse)(nil),     // 4: kagent.api.v1.GetSandboxResponse
+-	(*ListSandboxesRequest)(nil),   // 5: kagent.api.v1.ListSandboxesRequest
+-	(*ListSandboxesResponse)(nil),  // 6: kagent.api.v1.ListSandboxesResponse
+-	(*SuspendSandboxRequest)(nil),  // 7: kagent.api.v1.SuspendSandboxRequest
+-	(*SuspendSandboxResponse)(nil), // 8: kagent.api.v1.SuspendSandboxResponse
+-	(*ResumeSandboxRequest)(nil),   // 9: kagent.api.v1.ResumeSandboxRequest
+-	(*ResumeSandboxResponse)(nil),  // 10: kagent.api.v1.ResumeSandboxResponse
+-	(*DeleteSandboxRequest)(nil),   // 11: kagent.api.v1.DeleteSandboxRequest
+-	(*DeleteSandboxResponse)(nil),  // 12: kagent.api.v1.DeleteSandboxResponse
+-	(*ResourceReference)(nil),      // 13: kagent.api.v1.ResourceReference
+-	(RuntimeState)(0),              // 14: kagent.api.v1.RuntimeState
+-	(RuntimeOperation)(0),          // 15: kagent.api.v1.RuntimeOperation
+-	(*Failure)(nil),                // 16: kagent.api.v1.Failure
+-	(*timestamppb.Timestamp)(nil),  // 17: google.protobuf.Timestamp
+-	(*durationpb.Duration)(nil),    // 18: google.protobuf.Duration
+-	(*PageRequest)(nil),            // 19: kagent.api.v1.PageRequest
+-	(*PageResponse)(nil),           // 20: kagent.api.v1.PageResponse
++	(*SandboxAgentAccess)(nil),     // 1: kagent.api.v1.SandboxAgentAccess
++	(*CreateSandboxRequest)(nil),   // 2: kagent.api.v1.CreateSandboxRequest
++	(*CreateSandboxResponse)(nil),  // 3: kagent.api.v1.CreateSandboxResponse
++	(*GetSandboxRequest)(nil),      // 4: kagent.api.v1.GetSandboxRequest
++	(*GetSandboxResponse)(nil),     // 5: kagent.api.v1.GetSandboxResponse
++	(*ListSandboxesRequest)(nil),   // 6: kagent.api.v1.ListSandboxesRequest
++	(*ListSandboxesResponse)(nil),  // 7: kagent.api.v1.ListSandboxesResponse
++	(*SuspendSandboxRequest)(nil),  // 8: kagent.api.v1.SuspendSandboxRequest
++	(*SuspendSandboxResponse)(nil), // 9: kagent.api.v1.SuspendSandboxResponse
++	(*ResumeSandboxRequest)(nil),   // 10: kagent.api.v1.ResumeSandboxRequest
++	(*ResumeSandboxResponse)(nil),  // 11: kagent.api.v1.ResumeSandboxResponse
++	(*DeleteSandboxRequest)(nil),   // 12: kagent.api.v1.DeleteSandboxRequest
++	(*DeleteSandboxResponse)(nil),  // 13: kagent.api.v1.DeleteSandboxResponse
++	(*ResourceReference)(nil),      // 14: kagent.api.v1.ResourceReference
++	(RuntimeState)(0),              // 15: kagent.api.v1.RuntimeState
++	(RuntimeOperation)(0),          // 16: kagent.api.v1.RuntimeOperation
++	(*Failure)(nil),                // 17: kagent.api.v1.Failure
++	(*timestamppb.Timestamp)(nil),  // 18: google.protobuf.Timestamp
++	(*durationpb.Duration)(nil),    // 19: google.protobuf.Duration
++	(*PageRequest)(nil),            // 20: kagent.api.v1.PageRequest
++	(*PageResponse)(nil),           // 21: kagent.api.v1.PageResponse
+ }
+ var file_kagent_api_v1_sandboxes_proto_depIdxs = []int32{
+-	13, // 0: kagent.api.v1.Sandbox.sandbox_template:type_name -> kagent.api.v1.ResourceReference
+-	14, // 1: kagent.api.v1.Sandbox.state:type_name -> kagent.api.v1.RuntimeState
+-	15, // 2: kagent.api.v1.Sandbox.operation:type_name -> kagent.api.v1.RuntimeOperation
+-	16, // 3: kagent.api.v1.Sandbox.failure:type_name -> kagent.api.v1.Failure
+-	17, // 4: kagent.api.v1.Sandbox.created_at:type_name -> google.protobuf.Timestamp
+-	17, // 5: kagent.api.v1.Sandbox.updated_at:type_name -> google.protobuf.Timestamp
+-	17, // 6: kagent.api.v1.Sandbox.expires_at:type_name -> google.protobuf.Timestamp
+-	13, // 7: kagent.api.v1.CreateSandboxRequest.sandbox_template:type_name -> kagent.api.v1.ResourceReference
+-	18, // 8: kagent.api.v1.CreateSandboxRequest.ttl:type_name -> google.protobuf.Duration
+-	0,  // 9: kagent.api.v1.CreateSandboxResponse.sandbox:type_name -> kagent.api.v1.Sandbox
+-	0,  // 10: kagent.api.v1.GetSandboxResponse.sandbox:type_name -> kagent.api.v1.Sandbox
+-	19, // 11: kagent.api.v1.ListSandboxesRequest.page:type_name -> kagent.api.v1.PageRequest
+-	13, // 12: kagent.api.v1.ListSandboxesRequest.sandbox_template:type_name -> kagent.api.v1.ResourceReference
+-	0,  // 13: kagent.api.v1.ListSandboxesResponse.sandboxes:type_name -> kagent.api.v1.Sandbox
+-	20, // 14: kagent.api.v1.ListSandboxesResponse.page:type_name -> kagent.api.v1.PageResponse
+-	0,  // 15: kagent.api.v1.SuspendSandboxResponse.sandbox:type_name -> kagent.api.v1.Sandbox
+-	0,  // 16: kagent.api.v1.ResumeSandboxResponse.sandbox:type_name -> kagent.api.v1.Sandbox
+-	0,  // 17: kagent.api.v1.DeleteSandboxResponse.sandbox:type_name -> kagent.api.v1.Sandbox
+-	1,  // 18: kagent.api.v1.SandboxService.CreateSandbox:input_type -> kagent.api.v1.CreateSandboxRequest
+-	3,  // 19: kagent.api.v1.SandboxService.GetSandbox:input_type -> kagent.api.v1.GetSandboxRequest
+-	5,  // 20: kagent.api.v1.SandboxService.ListSandboxes:input_type -> kagent.api.v1.ListSandboxesRequest
+-	7,  // 21: kagent.api.v1.SandboxService.SuspendSandbox:input_type -> kagent.api.v1.SuspendSandboxRequest
+-	9,  // 22: kagent.api.v1.SandboxService.ResumeSandbox:input_type -> kagent.api.v1.ResumeSandboxRequest
+-	11, // 23: kagent.api.v1.SandboxService.DeleteSandbox:input_type -> kagent.api.v1.DeleteSandboxRequest
+-	2,  // 24: kagent.api.v1.SandboxService.CreateSandbox:output_type -> kagent.api.v1.CreateSandboxResponse
+-	4,  // 25: kagent.api.v1.SandboxService.GetSandbox:output_type -> kagent.api.v1.GetSandboxResponse
+-	6,  // 26: kagent.api.v1.SandboxService.ListSandboxes:output_type -> kagent.api.v1.ListSandboxesResponse
+-	8,  // 27: kagent.api.v1.SandboxService.SuspendSandbox:output_type -> kagent.api.v1.SuspendSandboxResponse
+-	10, // 28: kagent.api.v1.SandboxService.ResumeSandbox:output_type -> kagent.api.v1.ResumeSandboxResponse
+-	12, // 29: kagent.api.v1.SandboxService.DeleteSandbox:output_type -> kagent.api.v1.DeleteSandboxResponse
+-	24, // [24:30] is the sub-list for method output_type
+-	18, // [18:24] is the sub-list for method input_type
+-	18, // [18:18] is the sub-list for extension type_name
+-	18, // [18:18] is the sub-list for extension extendee
+-	0,  // [0:18] is the sub-list for field type_name
++	14, // 0: kagent.api.v1.Sandbox.sandbox_template:type_name -> kagent.api.v1.ResourceReference
++	15, // 1: kagent.api.v1.Sandbox.state:type_name -> kagent.api.v1.RuntimeState
++	16, // 2: kagent.api.v1.Sandbox.operation:type_name -> kagent.api.v1.RuntimeOperation
++	17, // 3: kagent.api.v1.Sandbox.failure:type_name -> kagent.api.v1.Failure
++	18, // 4: kagent.api.v1.Sandbox.created_at:type_name -> google.protobuf.Timestamp
++	18, // 5: kagent.api.v1.Sandbox.updated_at:type_name -> google.protobuf.Timestamp
++	18, // 6: kagent.api.v1.Sandbox.expires_at:type_name -> google.protobuf.Timestamp
++	1,  // 7: kagent.api.v1.Sandbox.agent_access:type_name -> kagent.api.v1.SandboxAgentAccess
++	14, // 8: kagent.api.v1.SandboxAgentAccess.agents:type_name -> kagent.api.v1.ResourceReference
++	14, // 9: kagent.api.v1.CreateSandboxRequest.sandbox_template:type_name -> kagent.api.v1.ResourceReference
++	19, // 10: kagent.api.v1.CreateSandboxRequest.ttl:type_name -> google.protobuf.Duration
++	1,  // 11: kagent.api.v1.CreateSandboxRequest.agent_access:type_name -> kagent.api.v1.SandboxAgentAccess
++	0,  // 12: kagent.api.v1.CreateSandboxResponse.sandbox:type_name -> kagent.api.v1.Sandbox
++	0,  // 13: kagent.api.v1.GetSandboxResponse.sandbox:type_name -> kagent.api.v1.Sandbox
++	20, // 14: kagent.api.v1.ListSandboxesRequest.page:type_name -> kagent.api.v1.PageRequest
++	14, // 15: kagent.api.v1.ListSandboxesRequest.sandbox_template:type_name -> kagent.api.v1.ResourceReference
++	0,  // 16: kagent.api.v1.ListSandboxesResponse.sandboxes:type_name -> kagent.api.v1.Sandbox
++	21, // 17: kagent.api.v1.ListSandboxesResponse.page:type_name -> kagent.api.v1.PageResponse
++	0,  // 18: kagent.api.v1.SuspendSandboxResponse.sandbox:type_name -> kagent.api.v1.Sandbox
++	0,  // 19: kagent.api.v1.ResumeSandboxResponse.sandbox:type_name -> kagent.api.v1.Sandbox
++	0,  // 20: kagent.api.v1.DeleteSandboxResponse.sandbox:type_name -> kagent.api.v1.Sandbox
++	2,  // 21: kagent.api.v1.SandboxService.CreateSandbox:input_type -> kagent.api.v1.CreateSandboxRequest
++	4,  // 22: kagent.api.v1.SandboxService.GetSandbox:input_type -> kagent.api.v1.GetSandboxRequest
++	6,  // 23: kagent.api.v1.SandboxService.ListSandboxes:input_type -> kagent.api.v1.ListSandboxesRequest
++	8,  // 24: kagent.api.v1.SandboxService.SuspendSandbox:input_type -> kagent.api.v1.SuspendSandboxRequest
++	10, // 25: kagent.api.v1.SandboxService.ResumeSandbox:input_type -> kagent.api.v1.ResumeSandboxRequest
++	12, // 26: kagent.api.v1.SandboxService.DeleteSandbox:input_type -> kagent.api.v1.DeleteSandboxRequest
++	3,  // 27: kagent.api.v1.SandboxService.CreateSandbox:output_type -> kagent.api.v1.CreateSandboxResponse
++	5,  // 28: kagent.api.v1.SandboxService.GetSandbox:output_type -> kagent.api.v1.GetSandboxResponse
++	7,  // 29: kagent.api.v1.SandboxService.ListSandboxes:output_type -> kagent.api.v1.ListSandboxesResponse
++	9,  // 30: kagent.api.v1.SandboxService.SuspendSandbox:output_type -> kagent.api.v1.SuspendSandboxResponse
++	11, // 31: kagent.api.v1.SandboxService.ResumeSandbox:output_type -> kagent.api.v1.ResumeSandboxResponse
++	13, // 32: kagent.api.v1.SandboxService.DeleteSandbox:output_type -> kagent.api.v1.DeleteSandboxResponse
++	27, // [27:33] is the sub-list for method output_type
++	21, // [21:27] is the sub-list for method input_type
++	21, // [21:21] is the sub-list for extension type_name
++	21, // [21:21] is the sub-list for extension extendee
++	0,  // [0:21] is the sub-list for field type_name
+ }
+ 
+ func init() { file_kagent_api_v1_sandboxes_proto_init() }
+@@ -871,7 +959,7 @@ func file_kagent_api_v1_sandboxes_proto_init() {
+ 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
+ 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_kagent_api_v1_sandboxes_proto_rawDesc), len(file_kagent_api_v1_sandboxes_proto_rawDesc)),
+ 			NumEnums:      0,
+-			NumMessages:   13,
++			NumMessages:   14,
+ 			NumExtensions: 0,
+ 			NumServices:   1,
+ 		},
 diff --git a/go/api/v1alpha3/sandboxtemplate_types.go b/go/api/v1alpha3/sandboxtemplate_types.go
 index 0b563f70..0ded5d3d 100644
 --- a/go/api/v1alpha3/sandboxtemplate_types.go
@@ -15,6 +622,164 @@ index 0b563f70..0ded5d3d 100644
  // SandboxTemplateWorkload identifies available software without selecting an agent
  // or guest entrypoint. The consumer owns startup.
  type SandboxTemplateWorkload struct {
+diff --git a/go/core/cli/internal/commands/sandbox/sandbox.go b/go/core/cli/internal/commands/sandbox/sandbox.go
+index 485ed944..a5e7596a 100644
+--- a/go/core/cli/internal/commands/sandbox/sandbox.go
++++ b/go/core/cli/internal/commands/sandbox/sandbox.go
+@@ -6,6 +6,7 @@ import (
+ 	"errors"
+ 	"fmt"
+ 	"io"
++	"strings"
+ 	"text/tabwriter"
+ 	"time"
+ 
+@@ -85,6 +86,8 @@ func newTemplatesCmd() *cobra.Command {
+ func newCreateCmd() *cobra.Command {
+ 	var requestID, name string
+ 	var ttl time.Duration
++	var agents []string
++	var private bool
+ 	cmd := &cobra.Command{
+ 		Use: "create TEMPLATE --request-id ID", Short: "Create a sandbox from a prepared template", Args: cobra.ExactArgs(1),
+ 		Long: "Create a sandbox. Retain --request-id and all inputs for retries; each call makes one lifecycle attempt. Activity does not extend the TTL.",
+@@ -102,6 +105,13 @@ func newCreateCmd() *cobra.Command {
+ 				if cmd.Flags().Changed("ttl") {
+ 					request.Ttl = durationpb.New(ttl)
+ 				}
++				if private || len(agents) > 0 {
++					access, err := agentAccess(agents, options.Namespace)
++					if err != nil {
++						return err
++					}
++					request.AgentAccess = access
++				}
+ 				response, err := c.CreateSandbox(ctx, request)
+ 				if err != nil {
+ 					return fmt.Errorf("create sandbox (retry with request-id %q and identical inputs): %w", requestID, err)
+@@ -113,10 +123,29 @@ func newCreateCmd() *cobra.Command {
+ 	cmd.Flags().StringVar(&requestID, "request-id", "", "Stable idempotency key; reuse with identical inputs for retries")
+ 	cmd.Flags().StringVar(&name, "name", "", "Display name")
+ 	cmd.Flags().DurationVar(&ttl, "ttl", 0, "Lifetime (omission uses operator policy)")
++	cmd.Flags().StringArrayVar(&agents, "agent", nil, "Admit only this agent, as NAME or NAMESPACE/NAME; repeat for more (default: all your agents)")
++	cmd.Flags().BoolVar(&private, "private", false, "Admit no agent; only you can use the sandbox (combine with --agent to admit some)")
+ 	_ = cmd.MarkFlagRequired("request-id")
+ 	return cmd
+ }
+ 
++// agentAccess restricts a sandbox to the named agents. A bare NAME is in the
++// selected namespace. No names admits no agent.
++func agentAccess(agents []string, namespace string) (*apiv1.SandboxAgentAccess, error) {
++	access := &apiv1.SandboxAgentAccess{Restricted: true}
++	for _, agent := range agents {
++		ref := &apiv1.ResourceReference{Namespace: namespace, Name: agent}
++		if ns, name, qualified := strings.Cut(agent, "/"); qualified {
++			ref.Namespace, ref.Name = ns, name
++		}
++		if ref.Namespace == "" || ref.Name == "" {
++			return nil, fmt.Errorf("agent %q must be NAME or NAMESPACE/NAME", agent)
++		}
++		access.Agents = append(access.Agents, ref)
++	}
++	return access, nil
++}
++
+ func newListCmd() *cobra.Command {
+ 	var pageSize int32
+ 	var pageToken string
+diff --git a/go/core/internal/mcp/sandboxes.go b/go/core/internal/mcp/sandboxes.go
+index f20008b3..965398c8 100644
+--- a/go/core/internal/mcp/sandboxes.go
++++ b/go/core/internal/mcp/sandboxes.go
+@@ -59,6 +59,7 @@ type sandboxCreateInput struct {
+ 	RequestID  string `json:"request_id" jsonschema:"Stable idempotency key; reuse for retries with identical inputs"`
+ 	Name       string `json:"name,omitempty"`
+ 	TTLSeconds int64  `json:"ttl_seconds,omitempty" jsonschema:"Lifetime in seconds; omission uses operator policy"`
++	Private    bool   `json:"private,omitempty" jsonschema:"When true, the user's other agents cannot see or use this sandbox; only you and the user can"`
+ }
+ 
+ type sandboxListInput struct {
+@@ -259,6 +260,10 @@ func registerSandboxTools(server *mcp.Server, service *sandbox.Service, template
+ 		if in.TTLSeconds != 0 {
+ 			request.Ttl = &durationpb.Duration{Seconds: in.TTLSeconds}
+ 		}
++		if in.Private {
++			// The service admits only the calling Agent to a restricted sandbox it creates.
++			request.AgentAccess = &apiv1.SandboxAgentAccess{Restricted: true}
++		}
+ 		if err := protovalidate.Validate(request); err != nil {
+ 			return sandboxSummary{}, err
+ 		}
+diff --git a/go/core/internal/runtimeauth/authorizer.go b/go/core/internal/runtimeauth/authorizer.go
+index 4a70554b..8ce94962 100644
+--- a/go/core/internal/runtimeauth/authorizer.go
++++ b/go/core/internal/runtimeauth/authorizer.go
+@@ -43,6 +43,17 @@ func (a *Authorizer) Check(ctx context.Context, principal auth.Principal, verb a
+ 		if resource.Name == session.Id && (verb == auth.VerbGet || verb == auth.VerbCreate || verb == auth.VerbUpdate) {
+ 			return nil
+ 		}
++	case "Sandbox", "SandboxTemplate":
++		// An Agent works on sandboxes for the creator of its Session, so it is
++		// allowed exactly what that creator is, and no more. The sandbox service
++		// then narrows this to the sandboxes that admit this Agent.
++		if resource.Type == "SandboxTemplate" && verb != auth.VerbGet {
++			break
++		}
++		if session.GetCreator() == "" {
++			break
++		}
++		return a.users.Check(ctx, auth.Principal{ID: session.GetCreator()}, verb, resource)
+ 	case "Memory":
+ 		if resource.Name == session.GetAgent().GetRef().GetNamespace()+"/"+session.GetAgent().GetRef().GetName() &&
+ 			(verb == auth.VerbGet || verb == auth.VerbList || verb == auth.VerbCreate || verb == auth.VerbDelete) {
+diff --git a/go/core/internal/runtimeauth/authorizer_test.go b/go/core/internal/runtimeauth/authorizer_test.go
+index c922b775..e1ec01c7 100644
+--- a/go/core/internal/runtimeauth/authorizer_test.go
++++ b/go/core/internal/runtimeauth/authorizer_test.go
+@@ -27,6 +27,35 @@ func (denyUsers) Scope(context.Context, auth.Principal, auth.Verb, string) (auth
+ 	return authorization.AuthorizationScope{Kind: authorization.ScopeNone}, nil
+ }
+ 
++// An Agent may work on sandboxes only as far as the creator of its Session may.
++func TestActorSandboxAccessFollowsSessionCreator(t *testing.T) {
++	issuer := jwttest.New(t)
++	verifier, err := substrate.NewActorJWTVerifier(t.Context(), issuer.URL, issuer.CAFile, substrate.RuntimeJWTAudience)
++	require.NoError(t, err)
++	store := newBinding()
++	provider := runtimeauth.NewProvider(&authimpl.InsecureAuthenticator{}, verifier, store, issuer.URL)
++	identity, err := provider.Authenticate(t.Context(), http.Header{"Authorization": {"Bearer " + issuer.Token(t, issuer.Claims("team-a", substrate.ActorName(store.session.Id), store.actorUID))}}, nil)
++	require.NoError(t, err)
++	ctx := auth.AuthSessionTo(t.Context(), identity)
++	sandbox := auth.Resource{Type: "Sandbox", Name: uuid.NewString()}
++	template := auth.Resource{Type: "SandboxTemplate", Namespace: "team-a", Name: "desktop"}
++
++	t.Run("Given a Session whose creator may use sandboxes, when its Agent asks for a sandbox, assert that it is allowed", func(t *testing.T) {
++		policy := runtimeauth.NewAuthorizer(auth.NoopAuthorizer{}, store)
++		require.NoError(t, policy.Check(ctx, identity.Principal(), auth.VerbUpdate, sandbox))
++		require.NoError(t, policy.Check(ctx, identity.Principal(), auth.VerbGet, template))
++	})
++	t.Run("Given a Session whose creator may not use sandboxes, when its Agent asks for a sandbox, assert that it is refused", func(t *testing.T) {
++		policy := runtimeauth.NewAuthorizer(denyUsers{}, store)
++		require.Error(t, policy.Check(ctx, identity.Principal(), auth.VerbGet, sandbox))
++		require.Error(t, policy.Check(ctx, identity.Principal(), auth.VerbGet, template))
++	})
++	t.Run("Given any Session, when its Agent tries to change a SandboxTemplate, assert that it is refused", func(t *testing.T) {
++		policy := runtimeauth.NewAuthorizer(auth.NoopAuthorizer{}, store)
++		require.Error(t, policy.Check(ctx, identity.Principal(), auth.VerbUpdate, template))
++	})
++}
++
+ func TestActorPolicyDoesNotInheritOwnerPermissions(t *testing.T) {
+ 	issuer := jwttest.New(t)
+ 	verifier, err := substrate.NewActorJWTVerifier(t.Context(), issuer.URL, issuer.CAFile, substrate.RuntimeJWTAudience)
+@@ -63,7 +92,6 @@ func TestActorPolicyDoesNotInheritOwnerPermissions(t *testing.T) {
+ 			{"share", auth.VerbCreate, auth.Resource{Type: "SessionShare", Name: store.session.Id}, false},
+ 			{"own memory", auth.VerbList, auth.Resource{Type: "Memory", Name: "team-a/agent"}, true},
+ 			{"other memory", auth.VerbDelete, auth.Resource{Type: "Memory", Name: "team-a/other"}, false},
+-			{"sandbox", auth.VerbGet, auth.Resource{Type: "Sandbox", Name: store.session.Id}, false},
+ 			{"namespaces", auth.VerbGet, auth.Resource{Type: "SystemNamespaces"}, false},
+ 			{"unknown", auth.VerbGet, auth.Resource{Type: "Extension"}, false},
+ 		} {
 diff --git a/go/core/internal/sandboxdesktop/handler.go b/go/core/internal/sandboxdesktop/handler.go
 new file mode 100644
 index 00000000..9d1c86ab
@@ -350,6 +1115,71 @@ index 00000000..aa138aae
 +	}
 +	return conn, reader, response
 +}
+diff --git a/go/core/internal/service/sandbox/access_test.go b/go/core/internal/service/sandbox/access_test.go
+new file mode 100644
+index 00000000..3b500ff9
+--- /dev/null
++++ b/go/core/internal/service/sandbox/access_test.go
+@@ -0,0 +1,59 @@
++package sandbox
++
++import (
++	"testing"
++
++	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
++)
++
++func agentRef(name string) *apiv1.ResourceReference {
++	return &apiv1.ResourceReference{Namespace: "team", Name: name}
++}
++
++func TestAgentMayUse(t *testing.T) {
++	restrictedTo := func(agents ...*apiv1.ResourceReference) *apiv1.SandboxAgentAccess {
++		return &apiv1.SandboxAgentAccess{Restricted: true, Agents: agents}
++	}
++	scenarios := []struct {
++		name   string
++		access *apiv1.SandboxAgentAccess
++		agent  *apiv1.ResourceReference
++		want   bool
++	}{
++		{"Given a sandbox with no access setting, when any agent uses it, assert that it is admitted", nil, agentRef("helper"), true},
++		{"Given an unrestricted sandbox, when any agent uses it, assert that it is admitted", &apiv1.SandboxAgentAccess{}, agentRef("helper"), true},
++		{"Given a sandbox restricted to one agent, when that agent uses it, assert that it is admitted", restrictedTo(agentRef("operator")), agentRef("operator"), true},
++		{"Given a sandbox restricted to one agent, when another agent uses it, assert that it is refused", restrictedTo(agentRef("operator")), agentRef("helper"), false},
++		{"Given a sandbox restricted to an agent, when a same-named agent in another namespace uses it, assert that it is refused", restrictedTo(agentRef("operator")), &apiv1.ResourceReference{Namespace: "other", Name: "operator"}, false},
++		{"Given a sandbox restricted to no agents, when an agent uses it, assert that it is refused", restrictedTo(), agentRef("operator"), false},
++		{"Given a sandbox restricted to no agents, when its owner uses it directly, assert that the owner is admitted", restrictedTo(), nil, true},
++		{"Given a sandbox restricted to one agent, when its owner uses it directly, assert that the owner is admitted", restrictedTo(agentRef("operator")), nil, true},
++	}
++	for _, scenario := range scenarios {
++		t.Run(scenario.name, func(t *testing.T) {
++			if got := agentMayUse(scenario.access, scenario.agent); got != scenario.want {
++				t.Fatalf("agentMayUse = %v, want %v", got, scenario.want)
++			}
++		})
++	}
++}
++
++func TestAccessFor(t *testing.T) {
++	t.Run("Given a person, when they create an unrestricted sandbox, assert that no restriction is stored", func(t *testing.T) {
++		if got := accessFor(&apiv1.SandboxAgentAccess{}, nil); got != nil {
++			t.Fatalf("access = %v, want none", got)
++		}
++	})
++	t.Run("Given a person, when they create a sandbox restricted to two agents, assert that exactly those agents are stored", func(t *testing.T) {
++		got := accessFor(&apiv1.SandboxAgentAccess{Restricted: true, Agents: []*apiv1.ResourceReference{agentRef("a"), agentRef("b")}}, nil)
++		if !got.GetRestricted() || len(got.GetAgents()) != 2 || got.GetAgents()[0].GetName() != "a" || got.GetAgents()[1].GetName() != "b" {
++			t.Fatalf("access = %v", got)
++		}
++	})
++	t.Run("Given an agent, when it creates a restricted sandbox naming other agents, assert that only the creating agent is admitted", func(t *testing.T) {
++		got := accessFor(&apiv1.SandboxAgentAccess{Restricted: true, Agents: []*apiv1.ResourceReference{agentRef("someone-else")}}, agentRef("operator"))
++		if !got.GetRestricted() || len(got.GetAgents()) != 1 || got.GetAgents()[0].GetName() != "operator" {
++			t.Fatalf("access = %v, want only operator", got)
++		}
++	})
++}
 diff --git a/go/core/internal/service/sandbox/desktop.go b/go/core/internal/service/sandbox/desktop.go
 new file mode 100644
 index 00000000..b2b13a85
@@ -403,7 +1233,7 @@ index 00000000..b2b13a85
 +	return conn, nil
 +}
 diff --git a/go/core/internal/service/sandbox/guest.go b/go/core/internal/service/sandbox/guest.go
-index b3011002..f8f1228e 100644
+index b3011002..7062166b 100644
 --- a/go/core/internal/service/sandbox/guest.go
 +++ b/go/core/internal/service/sandbox/guest.go
 @@ -27,6 +27,9 @@ type GuestDialer struct {
@@ -436,10 +1266,19 @@ index b3011002..f8f1228e 100644
  	request, err := http.NewRequestWithContext(ctx, http.MethodPost, d.endpoint, nil)
  	if err != nil {
  		return nil, err
-@@ -57,15 +61,26 @@ func (d *GuestDialer) context(ctx context.Context, instance *apiv1.Sandbox, revi
- 	if err := d.authenticator.UpstreamAuth(request, session, ""); err != nil {
- 		return nil, err
+@@ -54,18 +58,34 @@ func (d *GuestDialer) context(ctx context.Context, instance *apiv1.Sandbox, revi
+ 	if !ok {
+ 		return nil, serviceerrors.NewUnauthenticated("Guest access requires authentication", nil)
  	}
+-	if err := d.authenticator.UpstreamAuth(request, session, ""); err != nil {
++	// A person's credential is forwarded as before. A runtime caller has only
++	// its Actor JWT, which must never leave the controller: the sandbox service
++	// has already authorized it, and the router trusts the controller itself.
++	if session.Principal().RuntimeBinding == nil {
++		if err := d.authenticator.UpstreamAuth(request, session, ""); err != nil {
++			return nil, err
++		}
++	}
 +	request.Header.Set("ate-target-actor", revision.ActorTemplateAtespace+"/"+substrate.ActorName(instance.Id))
 +	return request.Header, nil
 +}
@@ -449,8 +1288,8 @@ index b3011002..f8f1228e 100644
 +func (d *GuestDialer) context(ctx context.Context, instance *apiv1.Sandbox, revision *database.SandboxRevision) (context.Context, error) {
 +	header, err := d.headers(ctx, instance, revision)
 +	if err != nil {
-+		return nil, err
-+	}
+ 		return nil, err
+ 	}
  	md := metadata.MD{}
 -	for key, values := range request.Header {
 +	for key, values := range header {
@@ -466,7 +1305,7 @@ index b3011002..f8f1228e 100644
  	if err := uuid.Validate(id); err != nil {
  		return nil, nil, serviceerrors.NewInvalidArgument("Sandbox ID must be a UUID", err)
  	}
-@@ -80,6 +95,14 @@ func (s *Service) guestAccess(ctx context.Context, id string, verb auth.Verb) (c
+@@ -80,6 +100,14 @@ func (s *Service) guestAccess(ctx context.Context, id string, verb auth.Verb) (c
  	if err != nil {
  		return nil, nil, serviceerrors.NewUnavailable("Cannot resolve sandbox runtime", err)
  	}
@@ -481,6 +1320,157 @@ index b3011002..f8f1228e 100644
  	guestCtx, err := s.config.Guests.context(ctx, instance, revision)
  	if err != nil {
  		return nil, nil, err
+diff --git a/go/core/internal/service/sandbox/service.go b/go/core/internal/service/sandbox/service.go
+index 5aada6d0..9278729b 100644
+--- a/go/core/internal/service/sandbox/service.go
++++ b/go/core/internal/service/sandbox/service.go
+@@ -31,6 +31,9 @@ type Config struct {
+ 	DefaultTTL             time.Duration
+ 	MaxTTL                 time.Duration
+ 	ExpirationPollInterval time.Duration
++	// CallingAgent names the Agent behind a verified runtime caller. Without it
++	// runtime callers are refused.
++	CallingAgent func(context.Context) (*apiv1.ResourceReference, error)
+ }
+ 
+ type Service struct {
+@@ -59,11 +62,67 @@ func (s *Service) principal(ctx context.Context, verb auth.Verb, resource auth.R
+ 	return principal, nil
+ }
+ 
++// caller is whose sandboxes a request works on, and which Agent, if any, is
++// acting. A person calling directly has no agent.
++type caller struct {
++	principal auth.Principal
++	owner     string
++	agent     *apiv1.ResourceReference
++}
++
++// caller authorizes the request and resolves it to a sandbox owner. A verified
++// runtime acts for the creator of its Session, as the Agent that Session runs;
++// neither comes from anything the runtime sent.
++func (s *Service) caller(ctx context.Context, verb auth.Verb, resource auth.Resource) (caller, error) {
++	principal, err := s.principal(ctx, verb, resource)
++	if err != nil {
++		return caller{}, err
++	}
++	if principal.RuntimeBinding == nil {
++		return caller{principal: principal, owner: principal.ID}, nil
++	}
++	if s.config.CallingAgent == nil || principal.RuntimeBinding.CreatorID == "" {
++		return caller{}, serviceerrors.NewPermissionDenied("Sandbox access denied", nil)
++	}
++	agent, err := s.config.CallingAgent(ctx)
++	if err != nil || agent.GetNamespace() == "" || agent.GetName() == "" {
++		return caller{}, serviceerrors.NewPermissionDenied("Sandbox access denied", err)
++	}
++	return caller{principal: principal, owner: principal.RuntimeBinding.CreatorID, agent: agent}, nil
++}
++
++// agentMayUse reports whether agent may use a sandbox with this access. A nil
++// agent is the owner calling directly, who always may.
++func agentMayUse(access *apiv1.SandboxAgentAccess, agent *apiv1.ResourceReference) bool {
++	if agent == nil || !access.GetRestricted() {
++		return true
++	}
++	for _, allowed := range access.GetAgents() {
++		if allowed.GetNamespace() == agent.GetNamespace() && allowed.GetName() == agent.GetName() {
++			return true
++		}
++	}
++	return false
++}
++
++// accessFor returns the access a new sandbox is created with. An agent cannot
++// admit other agents: a restricted sandbox it creates admits only itself.
++func accessFor(requested *apiv1.SandboxAgentAccess, agent *apiv1.ResourceReference) *apiv1.SandboxAgentAccess {
++	if !requested.GetRestricted() {
++		return nil
++	}
++	if agent != nil {
++		return &apiv1.SandboxAgentAccess{Restricted: true, Agents: []*apiv1.ResourceReference{proto.CloneOf(agent)}}
++	}
++	return proto.CloneOf(requested)
++}
++
+ func (s *Service) Create(ctx context.Context, request *apiv1.CreateSandboxRequest) (*apiv1.Sandbox, error) {
+-	principal, err := s.principal(ctx, auth.VerbCreate, auth.Resource{Type: "Sandbox"})
++	who, err := s.caller(ctx, auth.VerbCreate, auth.Resource{Type: "Sandbox"})
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	principal := who.principal
+ 	ref := request.GetSandboxTemplate()
+ 	template := &v1alpha3.SandboxTemplate{}
+ 	err = s.config.Kube.Get(ctx, types.NamespacedName{Namespace: ref.GetNamespace(), Name: ref.GetName()}, template)
+@@ -95,7 +154,8 @@ func (s *Service) Create(ctx context.Context, request *apiv1.CreateSandboxReques
+ 		return nil, err
+ 	}
+ 	instance, _, err := s.config.Store.CreateSandbox(ctx, &apiv1.Sandbox{
+-		Id: id.String(), Creator: principal.ID, Name: request.Name, SandboxTemplate: ref,
++		Id: id.String(), Creator: who.owner, Name: request.Name, SandboxTemplate: ref,
++		AgentAccess: accessFor(request.GetAgentAccess(), who.agent),
+ 	}, request.RequestId, database.SandboxCreateOptions{RequestHash: hash, TemplateUID: string(template.UID), TTL: ttl})
+ 	if errors.Is(err, database.ErrNotFound) {
+ 		return nil, serviceerrors.NewFailedPrecondition("SandboxTemplate has no prepared revision", err)
+@@ -107,12 +167,19 @@ func (s *Service) Create(ctx context.Context, request *apiv1.CreateSandboxReques
+ }
+ 
+ func (s *Service) authorized(ctx context.Context, id string, verb auth.Verb) (*apiv1.Sandbox, error) {
+-	principal, err := s.principal(ctx, verb, auth.Resource{Type: "Sandbox", Name: id})
++	who, err := s.caller(ctx, verb, auth.Resource{Type: "Sandbox", Name: id})
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	instance, err := s.config.Store.GetSandbox(ctx, id, principal.ID)
+-	return instance, sandboxError(err)
++	instance, err := s.config.Store.GetSandbox(ctx, id, who.owner)
++	if err != nil {
++		return nil, sandboxError(err)
++	}
++	// An agent that is not admitted learns nothing, not even that it exists.
++	if !agentMayUse(instance.GetAgentAccess(), who.agent) {
++		return nil, sandboxError(database.ErrNotFound)
++	}
++	return instance, nil
+ }
+ 
+ func (s *Service) Get(ctx context.Context, id string) (*apiv1.Sandbox, error) {
+@@ -120,7 +187,7 @@ func (s *Service) Get(ctx context.Context, id string) (*apiv1.Sandbox, error) {
+ }
+ 
+ func (s *Service) List(ctx context.Context, request *apiv1.ListSandboxesRequest) (*apiv1.ListSandboxesResponse, error) {
+-	principal, err := s.principal(ctx, auth.VerbList, auth.Resource{Type: "Sandbox"})
++	who, err := s.caller(ctx, auth.VerbList, auth.Resource{Type: "Sandbox"})
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -142,15 +209,22 @@ func (s *Service) List(ctx context.Context, request *apiv1.ListSandboxesRequest)
+ 		}
+ 		after = string(decoded)
+ 	}
+-	instances, err := s.config.Store.ListSandboxes(ctx, principal.ID, after, limit+1, request.SandboxTemplate)
++	instances, err := s.config.Store.ListSandboxes(ctx, who.owner, after, limit+1, request.SandboxTemplate)
+ 	if err != nil {
+ 		return nil, sandboxError(err)
+ 	}
+-	response := &apiv1.ListSandboxesResponse{Sandboxes: instances, Page: &apiv1.PageResponse{}}
++	response := &apiv1.ListSandboxesResponse{Page: &apiv1.PageResponse{}}
+ 	if len(instances) > limit {
+-		response.Sandboxes = instances[:limit]
++		instances = instances[:limit]
+ 		response.Page.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte(instances[limit-1].Id))
+ 	}
++	// The page is cut on what the owner has, then filtered: an agent may get a
++	// short page, never a sandbox it is not admitted to.
++	for _, instance := range instances {
++		if agentMayUse(instance.GetAgentAccess(), who.agent) {
++			response.Sandboxes = append(response.Sandboxes, instance)
++		}
++	}
+ 	return response, nil
+ }
+ 
 diff --git a/go/core/internal/substrate/router.go b/go/core/internal/substrate/router.go
 index dcb69b6a..7ed3beba 100644
 --- a/go/core/internal/substrate/router.go
@@ -654,10 +1644,18 @@ index 00000000..ea8e7e49
 +	})
 +}
 diff --git a/go/core/pkg/app/app.go b/go/core/pkg/app/app.go
-index 012f9f7c..52c43035 100644
+index 012f9f7c..cd1b9c9a 100644
 --- a/go/core/pkg/app/app.go
 +++ b/go/core/pkg/app/app.go
-@@ -55,6 +55,7 @@ import (
+@@ -44,6 +44,7 @@ import (
+ 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
+ 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+ 
++	apiv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/api/v1"
+ 	configv1 "github.com/kagent-dev/kagent/go/api/gen/kagent/config/v1"
+ 	kagentv1alpha3 "github.com/kagent-dev/kagent/go/api/v1alpha3"
+ 	"github.com/kagent-dev/kagent/go/core/internal/a2agateway"
+@@ -55,6 +56,7 @@ import (
  	authimpl "github.com/kagent-dev/kagent/go/core/internal/httpserver/auth"
  	"github.com/kagent-dev/kagent/go/core/internal/mcp"
  	"github.com/kagent-dev/kagent/go/core/internal/runtimeauth"
@@ -665,7 +1663,23 @@ index 012f9f7c..52c43035 100644
  	"github.com/kagent-dev/kagent/go/core/internal/service/agentidentity"
  	"github.com/kagent-dev/kagent/go/core/internal/service/bootstrap"
  	"github.com/kagent-dev/kagent/go/core/internal/service/checkpoint"
-@@ -476,6 +477,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
+@@ -436,7 +438,14 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
+ 	if err := manager.Add(preparation); err != nil {
+ 		return err
+ 	}
+-	sandboxes, err := sandboxservice.NewService(sandboxservice.Config{Store: store, Kube: manager.GetClient(), Authorizer: authorizer, Actors: actors, Guests: guests,
++	callingAgent := func(ctx context.Context) (*apiv1.ResourceReference, error) {
++		session, err := runtimeauth.Session(ctx, store)
++		if err != nil {
++			return nil, err
++		}
++		return session.GetAgent().GetRef(), nil
++	}
++	sandboxes, err := sandboxservice.NewService(sandboxservice.Config{Store: store, Kube: manager.GetClient(), Authorizer: authorizer, Actors: actors, Guests: guests, CallingAgent: callingAgent,
+ 		DefaultTTL: cfg.GetSandboxes().GetDefaultTtl().AsDuration(), MaxTTL: cfg.GetSandboxes().GetMaxTtl().AsDuration(), ExpirationPollInterval: cfg.GetSandboxes().GetExpirationInterval().AsDuration()})
+ 	if err != nil {
+ 		return err
+@@ -476,6 +485,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
  	}
  	mux.Handle("/mcp", otelhttp.NewHandler(auth.AuthnMiddleware(authenticator)(mcpHandler), "/mcp"))
  	mux.Handle(a2agateway.HTTPPathPrefix, otelhttp.NewHandler(a2agateway.NewHTTPHandler(gateway, authenticator, store), a2agateway.HTTPPathPrefix))
@@ -673,6 +1687,44 @@ index 012f9f7c..52c43035 100644
  	server, err := grpcserver.New(grpcserver.Config{
  		MethodPolicies:        policies,
  		RegisterServices:      opts.GRPCServices,
+diff --git a/proto/kagent/api/v1/sandboxes.proto b/proto/kagent/api/v1/sandboxes.proto
+index 92e32c75..8c472b29 100644
+--- a/proto/kagent/api/v1/sandboxes.proto
++++ b/proto/kagent/api/v1/sandboxes.proto
+@@ -42,6 +42,23 @@ message Sandbox {
+   google.protobuf.Timestamp created_at = 9;
+   google.protobuf.Timestamp updated_at = 10;
+   google.protobuf.Timestamp expires_at = 11;
++  // Which agents may use this sandbox. Unset means every agent acting for the creator.
++  SandboxAgentAccess agent_access = 12;
++}
++
++// SandboxAgentAccess selects which agents may use a sandbox when they act for
++// its creator. The creator may always use it directly. It never widens access
++// to another user.
++message SandboxAgentAccess {
++  option (buf.validate.message).cel = {
++    id: "sandbox_agent_access.agents_require_restricted"
++    message: "agents may be listed only when restricted is true"
++    expression: "this.restricted || size(this.agents) == 0"
++  };
++  // False admits every agent acting for the creator. True admits only the
++  // listed agents; an empty list admits none.
++  bool restricted = 1;
++  repeated ResourceReference agents = 2 [(buf.validate.field).repeated.max_items = 32];
+ }
+ 
+ message CreateSandboxRequest {
+@@ -56,6 +73,9 @@ message CreateSandboxRequest {
+     gte: {seconds: 1}
+     lte: {seconds: 86400}
+   }];
++  // Omission admits every agent acting for the creator. An agent that creates
++  // a restricted sandbox is always the only agent admitted.
++  SandboxAgentAccess agent_access = 5;
+ }
+ message CreateSandboxResponse {
+   Sandbox sandbox = 1;
 diff --git a/ui/package.json b/ui/package.json
 index afa33e94..1b1077f6 100644
 --- a/ui/package.json
@@ -694,18 +1746,18 @@ index afa33e94..1b1077f6 100644
      "@types/react-dom": "^19.3.0",
      "@vitejs/plugin-react": "^6.3.0",
 diff --git a/ui/src/api/client.ts b/ui/src/api/client.ts
-index 46d0ebaf..ade5190f 100644
+index 46d0ebaf..ce8dbb31 100644
 --- a/ui/src/api/client.ts
 +++ b/ui/src/api/client.ts
 @@ -47,6 +47,7 @@ import type {
  } from "./domain/agentTemplates";
  import type { EgressPolicy, EgressPolicyResource } from "./domain/egressPolicies";
  import type { SandboxTemplate } from "./domain/sandboxTemplates";
-+import type { DesktopControlOwner, Sandbox } from "./domain/sandboxes";
++import type { DesktopControlOwner, Sandbox, SandboxAgentAccess } from "./domain/sandboxes";
  import type {
    SubstrateActorPageInput,
    SubstrateWorkerPageInput,
-@@ -202,6 +203,19 @@ export interface EgressPoliciesApi {
+@@ -202,6 +203,25 @@ export interface EgressPoliciesApi {
    sandboxTemplates(namespace?: string, options?: ReadOptions): Promise<SandboxTemplate[]>;
  }
  
@@ -714,7 +1766,13 @@ index 46d0ebaf..ade5190f 100644
 +  list(options?: ReadOptions): Promise<Sandbox[]>;
 +  get(id: string, options?: ReadOptions): Promise<Sandbox>;
 +  /** `requestId` is the idempotency key: a retry of a failed create repeats it. */
-+  create(input: { template: ResourceRefInput; requestId: string; name?: string }): Promise<Sandbox>;
++  create(input: {
++    template: ResourceRefInput;
++    requestId: string;
++    name?: string;
++    /** Omit to share with every agent acting for the caller. Cannot be changed later. */
++    agentAccess?: SandboxAgentAccess;
++  }): Promise<Sandbox>;
 +  remove(id: string): Promise<void>;
 +  /** Resolves once the desktop is listening; rejects if its start script fails. */
 +  startDesktop(id: string, options?: ReadOptions): Promise<void>;
@@ -725,7 +1783,7 @@ index 46d0ebaf..ade5190f 100644
  export interface AgentInstancesApi {
    list(
      options?: ReadOptions & {
-@@ -294,6 +308,7 @@ export interface KagentApiClient {
+@@ -294,6 +314,7 @@ export interface KagentApiClient {
    agentInstances: AgentInstancesApi;
    agentBuildingBlocks: AgentBuildingBlocksApi;
    egressPolicies: EgressPoliciesApi;
@@ -733,7 +1791,7 @@ index 46d0ebaf..ade5190f 100644
  }
  
  export function createApiClient(): KagentApiClient {
-@@ -378,6 +393,20 @@ export function createApiClient(): KagentApiClient {
+@@ -378,6 +399,20 @@ export function createApiClient(): KagentApiClient {
          invoke("sandboxTemplates.list", { namespace }, options).then(sortedByRef),
      },
  
@@ -756,12 +1814,12 @@ index 46d0ebaf..ade5190f 100644
        list: (options) =>
 diff --git a/ui/src/api/domain/sandboxes.test.ts b/ui/src/api/domain/sandboxes.test.ts
 new file mode 100644
-index 00000000..edaf4543
+index 00000000..5174a164
 --- /dev/null
 +++ b/ui/src/api/domain/sandboxes.test.ts
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,153 @@
 +import { describe, expect, it } from "vitest";
-+import { canOpenDesktop, expiresIn, isDesktopCapable, isSandboxTemplateReady, sandboxLabel, type Sandbox } from "./sandboxes";
++import { agentAccessDescription, agentAccessLabel, canOpenDesktop, expiresIn, normalizeAgentAccess, isDesktopCapable, isSandboxTemplateReady, sandboxLabel, type Sandbox } from "./sandboxes";
 +import type { SandboxTemplate } from "./sandboxTemplates";
 +
 +function template(name: string, annotations?: Record<string, string>, ready = "True"): SandboxTemplate {
@@ -786,6 +1844,7 @@ index 00000000..edaf4543
 +    operation: "unspecified",
 +    createdAt: "",
 +    expiresAt: "",
++    agentAccess: { restricted: false, agents: [] },
 +    ...overrides,
 +  };
 +}
@@ -861,12 +1920,63 @@ index 00000000..edaf4543
 +    expect(expiresIn(expiresAt, now)).toBe(expected);
 +  });
 +});
++
++describe("normalizeAgentAccess", () => {
++  const agent = { namespace: "kagent", name: "browser-agent" };
++
++  it.each([
++    ["an absent message, as on every sandbox made before access existed", undefined],
++    ["an unrestricted message", { restricted: false, agents: [] }],
++    ["a null list from a nil slice", { restricted: false, agents: null }],
++  ])("reads %s as shared", (_case, input) => {
++    expect(normalizeAgentAccess(input)).toEqual({ restricted: false, agents: [] });
++  });
++
++  it("keeps the agents of a restricted access, and only their namespace and name", () => {
++    const wire = { restricted: true, agents: [{ ...agent, $typeName: "kagent.api.v1.ResourceReference" }] };
++    expect(normalizeAgentAccess(wire)).toEqual({ restricted: true, agents: [agent] });
++  });
++
++  it("keeps a restricted access with nobody in it, which admits no agent at all", () => {
++    expect(normalizeAgentAccess({ restricted: true })).toEqual({ restricted: true, agents: [] });
++    expect(normalizeAgentAccess({ restricted: true, agents: null })).toEqual({ restricted: true, agents: [] });
++  });
++
++  it("drops agents listed on an unrestricted access, which the controller would reject", () => {
++    expect(normalizeAgentAccess({ restricted: false, agents: [agent] })).toEqual({ restricted: false, agents: [] });
++  });
++});
++
++describe("agent access wording", () => {
++  const one = { namespace: "kagent", name: "browser-agent" };
++  const two = { namespace: "analytics", name: "reporter" };
++
++  it.each([
++    ["shared", { restricted: false, agents: [] }, "All agents", "Any agent you talk to can use this sandbox."],
++    ["restricted to nobody", { restricted: true, agents: [] }, "Private", "No agent can use this sandbox. Only you can."],
++    [
++      "restricted to one agent",
++      { restricted: true, agents: [one] },
++      "1 agent",
++      "Only this agent can use this sandbox: kagent/browser-agent. You can always use it yourself.",
++    ],
++    [
++      "restricted to several",
++      { restricted: true, agents: [one, two] },
++      "2 agents",
++      "Only these agents can use this sandbox: kagent/browser-agent, analytics/reporter. You can always use it yourself.",
++    ],
++  ])("words %s", (_case, access, label, description) => {
++    expect(agentAccessLabel(access)).toBe(label);
++    expect(agentAccessDescription(access)).toBe(description);
++  });
++});
 diff --git a/ui/src/api/domain/sandboxes.ts b/ui/src/api/domain/sandboxes.ts
 new file mode 100644
-index 00000000..89227d2d
+index 00000000..4212939b
 --- /dev/null
 +++ b/ui/src/api/domain/sandboxes.ts
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,156 @@
 +/**
 + * A standalone scratch environment, as `SandboxService` reports it.
 + *
@@ -901,6 +2011,58 @@ index 00000000..89227d2d
 +  createdAt: string;
 +  /** RFC3339, or empty when the record carried no timestamp. Expiry is automatic. */
 +  expiresAt: string;
++  /** Which of the creator's agents may use it. Chosen at creation; there is no update. */
++  agentAccess: SandboxAgentAccess;
++}
++
++/**
++ * Which agents may use a sandbox when they act for its creator.
++ *
++ * Not restricted is "shared": every agent the creator talks to may use it, which is
++ * what every sandbox was before this existed. Restricted admits only the agents
++ * listed, and an empty list admits none. Either way the creator can use it
++ * themselves, and it never reaches another user.
++ */
++export interface SandboxAgentAccess {
++  restricted: boolean;
++  /** Only meaningful when `restricted`; always empty otherwise. */
++  agents: { namespace: string; name: string }[];
++}
++
++/**
++ * The access as this app holds it, from whatever the wire or a form carried.
++ *
++ * The message is optional on the wire and absent on every sandbox made before it
++ * existed, so absent is read as shared rather than left for each caller to guess.
++ * Agents on an unrestricted access are dropped: the controller rejects that
++ * combination, and a list nobody consults is not something to carry around.
++ */
++export function normalizeAgentAccess(
++  access:
++    | { restricted?: boolean; agents?: readonly { namespace: string; name: string }[] | null }
++    | undefined
++    | null,
++): SandboxAgentAccess {
++  if (!access?.restricted) return { restricted: false, agents: [] };
++  return {
++    restricted: true,
++    agents: (access.agents ?? []).map(({ namespace, name }) => ({ namespace, name })),
++  };
++}
++
++/** The access in a couple of words, for a table cell or a picker. */
++export function agentAccessLabel(access: SandboxAgentAccess): string {
++  if (!access.restricted) return "All agents";
++  if (access.agents.length === 0) return "Private";
++  return access.agents.length === 1 ? "1 agent" : `${access.agents.length} agents`;
++}
++
++/** The access as a sentence, naming the agents when there are any to name. */
++export function agentAccessDescription(access: SandboxAgentAccess): string {
++  if (!access.restricted) return "Any agent you talk to can use this sandbox.";
++  if (access.agents.length === 0) return "No agent can use this sandbox. Only you can.";
++  const names = access.agents.map((agent) => `${agent.namespace}/${agent.name}`).join(", ");
++  return `Only ${access.agents.length === 1 ? "this agent" : "these agents"} can use this sandbox: ${names}. You can always use it yourself.`;
 +}
 +
 +/**
@@ -972,7 +2134,7 @@ index 00000000..89227d2d
 +  return `in ${formatDistanceStrict(expiry, now)}`;
 +}
 diff --git a/ui/src/api/grpc/operations.ts b/ui/src/api/grpc/operations.ts
-index a2fa9aa5..d91735a2 100644
+index a2fa9aa5..c1cfb86c 100644
 --- a/ui/src/api/grpc/operations.ts
 +++ b/ui/src/api/grpc/operations.ts
 @@ -35,6 +35,11 @@ import { ScheduledRunService } from "@/generated/kagent/api/v1/scheduled_runs_pb
@@ -1000,11 +2162,11 @@ index a2fa9aa5..d91735a2 100644
  import type { Checkpoint, CheckpointState } from "../domain/checkpoints";
  import type { EgressPolicy, EgressPolicyResource } from "../domain/egressPolicies";
  import type { SandboxTemplate, SandboxTemplateResource } from "../domain/sandboxTemplates";
-+import { SANDBOX_ID_HEADER, type Sandbox } from "../domain/sandboxes";
++import { SANDBOX_ID_HEADER, normalizeAgentAccess, type Sandbox } from "../domain/sandboxes";
  import type {
    ApiOperations,
    OperationCallOptions,
-@@ -1316,6 +1324,213 @@ const egressPolicies: Pick<
+@@ -1316,6 +1324,232 @@ const egressPolicies: Pick<
  
  // endregion
  
@@ -1028,7 +2190,21 @@ index a2fa9aa5..d91735a2 100644
 +      : undefined,
 +    createdAt: isoFrom(sandbox.createdAt),
 +    expiresAt: isoFrom(sandbox.expiresAt),
++    agentAccess: normalizeAgentAccess(sandbox.agentAccess),
 +  };
++}
++
++/**
++ * The access a create sends: nothing at all for shared, the whole message otherwise.
++ *
++ * Shared is the controller's meaning of an absent message, so it is left absent
++ * rather than spelled `restricted: false`. A restricted access is sent even with no
++ * agents in it — `{ restricted: true, agents: [] }` is how "no agent at all" is said,
++ * and dropping it for being empty would quietly make a private sandbox a shared one.
++ */
++function createAccess(access: Sandbox["agentAccess"] | undefined) {
++  const normal = normalizeAgentAccess(access);
++  return normal.restricted ? normal : undefined;
 +}
 +
 +/** Idempotent; exits 0 once the VNC ports are listening, at once if they already are. */
@@ -1168,7 +2344,12 @@ index a2fa9aa5..d91735a2 100644
 +      serviceClient(SandboxService).createSandbox(
 +        // No `ttl`: omission is the operator's default, which is a better answer
 +        // than a lifetime invented here.
-+        { sandboxTemplate: input.template, requestId: input.requestId, name: input.name ?? "" },
++        {
++          sandboxTemplate: input.template,
++          requestId: input.requestId,
++          name: input.name ?? "",
++          agentAccess: createAccess(input.agentAccess),
++        },
 +        { ...call("sandboxes.create", options), timeoutMs: SANDBOX_CREATE_TIMEOUT_MS },
 +      ),
 +    );
@@ -1218,7 +2399,7 @@ index a2fa9aa5..d91735a2 100644
  // region Cluster
  
  /** Convert upstream inventory rows for the UI. */
-@@ -1525,6 +1740,7 @@ export const defaultOperations: ApiOperations = {
+@@ -1525,6 +1759,7 @@ export const defaultOperations: ApiOperations = {
   ...agents,
    ...agentBuildingBlocks,
    ...egressPolicies,
@@ -1294,14 +2475,14 @@ index 88a5478a..7625b047 100644
    useEgressPolicies,
    useEgressPolicy,
 diff --git a/ui/src/api/operations.ts b/ui/src/api/operations.ts
-index f35f66a9..14f4fed8 100644
+index f35f66a9..f7681935 100644
 --- a/ui/src/api/operations.ts
 +++ b/ui/src/api/operations.ts
 @@ -72,6 +72,7 @@ import type {
  } from "./domain/agentTemplates";
  import type { EgressPolicy, EgressPolicyResource } from "./domain/egressPolicies";
  import type { SandboxTemplate } from "./domain/sandboxTemplates";
-+import type { DesktopControlOwner, Sandbox } from "./domain/sandboxes";
++import type { DesktopControlOwner, Sandbox, SandboxAgentAccess } from "./domain/sandboxes";
  
  /** An operation that takes nothing. Written `{}` at the call site. */
  export type NoInput = Record<string, never>;
@@ -1317,7 +2498,7 @@ index f35f66a9..14f4fed8 100644
  /** One page in Substrate's native order. */
  export interface SubstratePageInput {
    /** Requested rows per upstream page; the returned page may be shorter. */
-@@ -345,6 +351,39 @@ export interface OperationMap {
+@@ -345,6 +351,45 @@ export interface OperationMap {
    /** Empty namespace lists every namespace the caller may read. */
    "sandboxTemplates.list": { input: { namespace?: string }; output: SandboxTemplate[] };
  
@@ -1329,7 +2510,13 @@ index f35f66a9..14f4fed8 100644
 +   * sandbox exists; a retry after a failure must repeat the same `requestId`.
 +   */
 +  "sandboxes.create": {
-+    input: { template: ResourceRefInput; requestId: string; name?: string };
++    input: {
++      template: ResourceRefInput;
++      requestId: string;
++      name?: string;
++      /** Omitted is shared with every agent acting for the caller. Fixed at creation. */
++      agentAccess?: SandboxAgentAccess;
++    };
 +    output: Sandbox;
 +  };
 +  "sandboxes.delete": { input: SandboxRef; output: void };
@@ -1488,16 +2675,16 @@ index 00000000..5b75492f
 +}
 diff --git a/ui/src/components/sandbox-desktop/ConversationDesktopPanel.tsx b/ui/src/components/sandbox-desktop/ConversationDesktopPanel.tsx
 new file mode 100644
-index 00000000..5da65733
+index 00000000..df241b6e
 --- /dev/null
 +++ b/ui/src/components/sandbox-desktop/ConversationDesktopPanel.tsx
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,184 @@
 +import { useMemo, useState } from "react";
 +import { Alert, Button, Select, Tooltip, Typography } from "antd";
 +import { ExternalLink, Monitor, X } from "lucide-react";
 +import { useTheme } from "@emotion/react";
 +import { Link } from "react-router-dom";
-+import { isMockMode, sandboxLabel, type ConversationMessage } from "@/api";
++import { agentAccessLabel, isMockMode, sandboxLabel, type ConversationMessage } from "@/api";
 +import { iconControlStyles } from "@/components/agent/controlStyles";
 +import { buildPath, paths } from "@/router/routes";
 +import { DesktopSession } from "./DesktopSession";
@@ -1631,7 +2818,11 @@ index 00000000..5da65733
 +          value={sandbox?.id}
 +          options={sandboxes.map((row) => ({
 +            value: row.id,
-+            label: `${sandboxLabel(row)}${row.template ? ` · ${row.template}` : ""}`,
++            // Marked when restricted, because that is why an agent in this
++            // conversation may not be able to see a sandbox the reader can.
++            label: `${sandboxLabel(row)}${row.template ? ` · ${row.template}` : ""}${
++              row.agentAccess.restricted ? ` · restricted (${agentAccessLabel(row.agentAccess).toLowerCase()})` : ""
++            }`,
 +          }))}
 +          onChange={(value: string) => setShownId(value)}
 +        />
@@ -2775,7 +3966,7 @@ index 00000000..e51688ae
 +}
 diff --git a/ui/src/components/sandbox-desktop/transcriptSandboxes.test.ts b/ui/src/components/sandbox-desktop/transcriptSandboxes.test.ts
 new file mode 100644
-index 00000000..842bff4e
+index 00000000..2423f6a2
 --- /dev/null
 +++ b/ui/src/components/sandbox-desktop/transcriptSandboxes.test.ts
 @@ -0,0 +1,68 @@
@@ -2797,7 +3988,7 @@ index 00000000..842bff4e
 +const toolResult = (data: Record<string, unknown>): ConversationPart => ({ kind: "data", dataKind: "tool_result", data });
 +
 +function sandbox(id: string, createdAt: string): Sandbox {
-+  return { id, name: "", creator: "me", template: "kagent/desktop", state: "ready", operation: "unspecified", createdAt, expiresAt: "" };
++  return { id, name: "", creator: "me", template: "kagent/desktop", state: "ready", operation: "unspecified", createdAt, expiresAt: "", agentAccess: { restricted: false, agents: [] } };
 +}
 +
 +describe("uuidCandidates", () => {
@@ -2966,8 +4157,194 @@ index 00000000..20f161df
 +    error: all.error ?? templates.error,
 +  };
 +}
+diff --git a/ui/src/generated/kagent/api/v1/sandboxes_pb.ts b/ui/src/generated/kagent/api/v1/sandboxes_pb.ts
+index 5d1bdb3c..8e2981e1 100644
+--- a/ui/src/generated/kagent/api/v1/sandboxes_pb.ts
++++ b/ui/src/generated/kagent/api/v1/sandboxes_pb.ts
+@@ -19,7 +19,7 @@ import type { Message } from "@bufbuild/protobuf";
+  * Describes the file kagent/api/v1/sandboxes.proto.
+  */
+ export const file_kagent_api_v1_sandboxes: GenFile = /*@__PURE__*/
+-  fileDesc("Ch1rYWdlbnQvYXBpL3YxL3NhbmRib3hlcy5wcm90bxINa2FnZW50LmFwaS52MSKkAwoHU2FuZGJveBIKCgJpZBgBIAEoCRIPCgdjcmVhdG9yGAIgASgJEjoKEHNhbmRib3hfdGVtcGxhdGUYAyABKAsyIC5rYWdlbnQuYXBpLnYxLlJlc291cmNlUmVmZXJlbmNlEhkKEXByZXBhcmVkX3JldmlzaW9uGAQgASgJEioKBXN0YXRlGAUgASgOMhsua2FnZW50LmFwaS52MS5SdW50aW1lU3RhdGUSMgoJb3BlcmF0aW9uGAYgASgOMh8ua2FnZW50LmFwaS52MS5SdW50aW1lT3BlcmF0aW9uEicKB2ZhaWx1cmUYByABKAsyFi5rYWdlbnQuYXBpLnYxLkZhaWx1cmUSDAoEbmFtZRgIIAEoCRIuCgpjcmVhdGVkX2F0GAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpleHBpcmVzX2F0GAsgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCLMAQoUQ3JlYXRlU2FuZGJveFJlcXVlc3QSQgoQc2FuZGJveF90ZW1wbGF0ZRgBIAEoCzIgLmthZ2VudC5hcGkudjEuUmVzb3VyY2VSZWZlcmVuY2VCBrpIA8gBARIeCgpyZXF1ZXN0X2lkGAIgASgJQgq6SAdyBRABGIABEhYKBG5hbWUYAyABKAlCCLpIBXIDGMgBEjgKA3R0bBgEIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbkIQukgNqgEKIgQIgKMFMgIIASJAChVDcmVhdGVTYW5kYm94UmVzcG9uc2USJwoHc2FuZGJveBgBIAEoCzIWLmthZ2VudC5hcGkudjEuU2FuZGJveCIxChFHZXRTYW5kYm94UmVxdWVzdBIcCgpzYW5kYm94X2lkGAEgASgJQgi6SAVyA7ABASI9ChJHZXRTYW5kYm94UmVzcG9uc2USJwoHc2FuZGJveBgBIAEoCzIWLmthZ2VudC5hcGkudjEuU2FuZGJveCJ8ChRMaXN0U2FuZGJveGVzUmVxdWVzdBIoCgRwYWdlGAEgASgLMhoua2FnZW50LmFwaS52MS5QYWdlUmVxdWVzdBI6ChBzYW5kYm94X3RlbXBsYXRlGAIgASgLMiAua2FnZW50LmFwaS52MS5SZXNvdXJjZVJlZmVyZW5jZSJtChVMaXN0U2FuZGJveGVzUmVzcG9uc2USKQoJc2FuZGJveGVzGAEgAygLMhYua2FnZW50LmFwaS52MS5TYW5kYm94EikKBHBhZ2UYAiABKAsyGy5rYWdlbnQuYXBpLnYxLlBhZ2VSZXNwb25zZSI1ChVTdXNwZW5kU2FuZGJveFJlcXVlc3QSHAoKc2FuZGJveF9pZBgBIAEoCUIIukgFcgOwAQEiQQoWU3VzcGVuZFNhbmRib3hSZXNwb25zZRInCgdzYW5kYm94GAEgASgLMhYua2FnZW50LmFwaS52MS5TYW5kYm94IjQKFFJlc3VtZVNhbmRib3hSZXF1ZXN0EhwKCnNhbmRib3hfaWQYASABKAlCCLpIBXIDsAEBIkAKFVJlc3VtZVNhbmRib3hSZXNwb25zZRInCgdzYW5kYm94GAEgASgLMhYua2FnZW50LmFwaS52MS5TYW5kYm94IjQKFERlbGV0ZVNhbmRib3hSZXF1ZXN0EhwKCnNhbmRib3hfaWQYASABKAlCCLpIBXIDsAEBIkAKFURlbGV0ZVNhbmRib3hSZXNwb25zZRInCgdzYW5kYm94GAEgASgLMhYua2FnZW50LmFwaS52MS5TYW5kYm94MrIECg5TYW5kYm94U2VydmljZRJaCg1DcmVhdGVTYW5kYm94EiMua2FnZW50LmFwaS52MS5DcmVhdGVTYW5kYm94UmVxdWVzdBokLmthZ2VudC5hcGkudjEuQ3JlYXRlU2FuZGJveFJlc3BvbnNlElEKCkdldFNhbmRib3gSIC5rYWdlbnQuYXBpLnYxLkdldFNhbmRib3hSZXF1ZXN0GiEua2FnZW50LmFwaS52MS5HZXRTYW5kYm94UmVzcG9uc2USWgoNTGlzdFNhbmRib3hlcxIjLmthZ2VudC5hcGkudjEuTGlzdFNhbmRib3hlc1JlcXVlc3QaJC5rYWdlbnQuYXBpLnYxLkxpc3RTYW5kYm94ZXNSZXNwb25zZRJdCg5TdXNwZW5kU2FuZGJveBIkLmthZ2VudC5hcGkudjEuU3VzcGVuZFNhbmRib3hSZXF1ZXN0GiUua2FnZW50LmFwaS52MS5TdXNwZW5kU2FuZGJveFJlc3BvbnNlEloKDVJlc3VtZVNhbmRib3gSIy5rYWdlbnQuYXBpLnYxLlJlc3VtZVNhbmRib3hSZXF1ZXN0GiQua2FnZW50LmFwaS52MS5SZXN1bWVTYW5kYm94UmVzcG9uc2USWgoNRGVsZXRlU2FuZGJveBIjLmthZ2VudC5hcGkudjEuRGVsZXRlU2FuZGJveFJlcXVlc3QaJC5rYWdlbnQuYXBpLnYxLkRlbGV0ZVNhbmRib3hSZXNwb25zZUI9WjtnaXRodWIuY29tL2thZ2VudC1kZXYva2FnZW50L2dvL2FwaS9nZW4va2FnZW50L2FwaS92MTthcGl2MWIGcHJvdG8z", [file_buf_validate_validate, file_google_protobuf_duration, file_google_protobuf_timestamp, file_kagent_api_v1_common, file_kagent_api_v1_runtime, file_kagent_api_v1_sessions]);
++  fileDesc("Ch1rYWdlbnQvYXBpL3YxL3NhbmRib3hlcy5wcm90bxINa2FnZW50LmFwaS52MSLdAwoHU2FuZGJveBIKCgJpZBgBIAEoCRIPCgdjcmVhdG9yGAIgASgJEjoKEHNhbmRib3hfdGVtcGxhdGUYAyABKAsyIC5rYWdlbnQuYXBpLnYxLlJlc291cmNlUmVmZXJlbmNlEhkKEXByZXBhcmVkX3JldmlzaW9uGAQgASgJEioKBXN0YXRlGAUgASgOMhsua2FnZW50LmFwaS52MS5SdW50aW1lU3RhdGUSMgoJb3BlcmF0aW9uGAYgASgOMh8ua2FnZW50LmFwaS52MS5SdW50aW1lT3BlcmF0aW9uEicKB2ZhaWx1cmUYByABKAsyFi5rYWdlbnQuYXBpLnYxLkZhaWx1cmUSDAoEbmFtZRgIIAEoCRIuCgpjcmVhdGVkX2F0GAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpleHBpcmVzX2F0GAsgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI3CgxhZ2VudF9hY2Nlc3MYDCABKAsyIS5rYWdlbnQuYXBpLnYxLlNhbmRib3hBZ2VudEFjY2VzcyL8AQoSU2FuZGJveEFnZW50QWNjZXNzEhIKCnJlc3RyaWN0ZWQYASABKAgSOgoGYWdlbnRzGAIgAygLMiAua2FnZW50LmFwaS52MS5SZXNvdXJjZVJlZmVyZW5jZUIIukgFkgECECA6lQG6SJEBGo4BCi5zYW5kYm94X2FnZW50X2FjY2Vzcy5hZ2VudHNfcmVxdWlyZV9yZXN0cmljdGVkEjFhZ2VudHMgbWF5IGJlIGxpc3RlZCBvbmx5IHdoZW4gcmVzdHJpY3RlZCBpcyB0cnVlGil0aGlzLnJlc3RyaWN0ZWQgfHwgc2l6ZSh0aGlzLmFnZW50cykgPT0gMCKFAgoUQ3JlYXRlU2FuZGJveFJlcXVlc3QSQgoQc2FuZGJveF90ZW1wbGF0ZRgBIAEoCzIgLmthZ2VudC5hcGkudjEuUmVzb3VyY2VSZWZlcmVuY2VCBrpIA8gBARIeCgpyZXF1ZXN0X2lkGAIgASgJQgq6SAdyBRABGIABEhYKBG5hbWUYAyABKAlCCLpIBXIDGMgBEjgKA3R0bBgEIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbkIQukgNqgEKIgQIgKMFMgIIARI3CgxhZ2VudF9hY2Nlc3MYBSABKAsyIS5rYWdlbnQuYXBpLnYxLlNhbmRib3hBZ2VudEFjY2VzcyJAChVDcmVhdGVTYW5kYm94UmVzcG9uc2USJwoHc2FuZGJveBgBIAEoCzIWLmthZ2VudC5hcGkudjEuU2FuZGJveCIxChFHZXRTYW5kYm94UmVxdWVzdBIcCgpzYW5kYm94X2lkGAEgASgJQgi6SAVyA7ABASI9ChJHZXRTYW5kYm94UmVzcG9uc2USJwoHc2FuZGJveBgBIAEoCzIWLmthZ2VudC5hcGkudjEuU2FuZGJveCJ8ChRMaXN0U2FuZGJveGVzUmVxdWVzdBIoCgRwYWdlGAEgASgLMhoua2FnZW50LmFwaS52MS5QYWdlUmVxdWVzdBI6ChBzYW5kYm94X3RlbXBsYXRlGAIgASgLMiAua2FnZW50LmFwaS52MS5SZXNvdXJjZVJlZmVyZW5jZSJtChVMaXN0U2FuZGJveGVzUmVzcG9uc2USKQoJc2FuZGJveGVzGAEgAygLMhYua2FnZW50LmFwaS52MS5TYW5kYm94EikKBHBhZ2UYAiABKAsyGy5rYWdlbnQuYXBpLnYxLlBhZ2VSZXNwb25zZSI1ChVTdXNwZW5kU2FuZGJveFJlcXVlc3QSHAoKc2FuZGJveF9pZBgBIAEoCUIIukgFcgOwAQEiQQoWU3VzcGVuZFNhbmRib3hSZXNwb25zZRInCgdzYW5kYm94GAEgASgLMhYua2FnZW50LmFwaS52MS5TYW5kYm94IjQKFFJlc3VtZVNhbmRib3hSZXF1ZXN0EhwKCnNhbmRib3hfaWQYASABKAlCCLpIBXIDsAEBIkAKFVJlc3VtZVNhbmRib3hSZXNwb25zZRInCgdzYW5kYm94GAEgASgLMhYua2FnZW50LmFwaS52MS5TYW5kYm94IjQKFERlbGV0ZVNhbmRib3hSZXF1ZXN0EhwKCnNhbmRib3hfaWQYASABKAlCCLpIBXIDsAEBIkAKFURlbGV0ZVNhbmRib3hSZXNwb25zZRInCgdzYW5kYm94GAEgASgLMhYua2FnZW50LmFwaS52MS5TYW5kYm94MrIECg5TYW5kYm94U2VydmljZRJaCg1DcmVhdGVTYW5kYm94EiMua2FnZW50LmFwaS52MS5DcmVhdGVTYW5kYm94UmVxdWVzdBokLmthZ2VudC5hcGkudjEuQ3JlYXRlU2FuZGJveFJlc3BvbnNlElEKCkdldFNhbmRib3gSIC5rYWdlbnQuYXBpLnYxLkdldFNhbmRib3hSZXF1ZXN0GiEua2FnZW50LmFwaS52MS5HZXRTYW5kYm94UmVzcG9uc2USWgoNTGlzdFNhbmRib3hlcxIjLmthZ2VudC5hcGkudjEuTGlzdFNhbmRib3hlc1JlcXVlc3QaJC5rYWdlbnQuYXBpLnYxLkxpc3RTYW5kYm94ZXNSZXNwb25zZRJdCg5TdXNwZW5kU2FuZGJveBIkLmthZ2VudC5hcGkudjEuU3VzcGVuZFNhbmRib3hSZXF1ZXN0GiUua2FnZW50LmFwaS52MS5TdXNwZW5kU2FuZGJveFJlc3BvbnNlEloKDVJlc3VtZVNhbmRib3gSIy5rYWdlbnQuYXBpLnYxLlJlc3VtZVNhbmRib3hSZXF1ZXN0GiQua2FnZW50LmFwaS52MS5SZXN1bWVTYW5kYm94UmVzcG9uc2USWgoNRGVsZXRlU2FuZGJveBIjLmthZ2VudC5hcGkudjEuRGVsZXRlU2FuZGJveFJlcXVlc3QaJC5rYWdlbnQuYXBpLnYxLkRlbGV0ZVNhbmRib3hSZXNwb25zZUI9WjtnaXRodWIuY29tL2thZ2VudC1kZXYva2FnZW50L2dvL2FwaS9nZW4va2FnZW50L2FwaS92MTthcGl2MWIGcHJvdG8z", [file_buf_validate_validate, file_google_protobuf_duration, file_google_protobuf_timestamp, file_kagent_api_v1_common, file_kagent_api_v1_runtime, file_kagent_api_v1_sessions]);
+ 
+ /**
+  * @generated from message kagent.api.v1.Sandbox
+@@ -79,6 +79,13 @@ export type Sandbox = Message<"kagent.api.v1.Sandbox"> & {
+    * @generated from field: google.protobuf.Timestamp expires_at = 11;
+    */
+   expiresAt?: Timestamp | undefined;
++
++  /**
++   * Which agents may use this sandbox. Unset means every agent acting for the creator.
++   *
++   * @generated from field: kagent.api.v1.SandboxAgentAccess agent_access = 12;
++   */
++  agentAccess?: SandboxAgentAccess | undefined;
+ };
+ 
+ /**
+@@ -88,6 +95,35 @@ export type Sandbox = Message<"kagent.api.v1.Sandbox"> & {
+ export const SandboxSchema: GenMessage<Sandbox> = /*@__PURE__*/
+   messageDesc(file_kagent_api_v1_sandboxes, 0);
+ 
++/**
++ * SandboxAgentAccess selects which agents may use a sandbox when they act for
++ * its creator. The creator may always use it directly. It never widens access
++ * to another user.
++ *
++ * @generated from message kagent.api.v1.SandboxAgentAccess
++ */
++export type SandboxAgentAccess = Message<"kagent.api.v1.SandboxAgentAccess"> & {
++  /**
++   * False admits every agent acting for the creator. True admits only the
++   * listed agents; an empty list admits none.
++   *
++   * @generated from field: bool restricted = 1;
++   */
++  restricted: boolean;
++
++  /**
++   * @generated from field: repeated kagent.api.v1.ResourceReference agents = 2;
++   */
++  agents: ResourceReference[];
++};
++
++/**
++ * Describes the message kagent.api.v1.SandboxAgentAccess.
++ * Use `create(SandboxAgentAccessSchema)` to create a new message.
++ */
++export const SandboxAgentAccessSchema: GenMessage<SandboxAgentAccess> = /*@__PURE__*/
++  messageDesc(file_kagent_api_v1_sandboxes, 1);
++
+ /**
+  * @generated from message kagent.api.v1.CreateSandboxRequest
+  */
+@@ -113,6 +149,14 @@ export type CreateSandboxRequest = Message<"kagent.api.v1.CreateSandboxRequest">
+    * @generated from field: google.protobuf.Duration ttl = 4;
+    */
+   ttl?: Duration | undefined;
++
++  /**
++   * Omission admits every agent acting for the creator. An agent that creates
++   * a restricted sandbox is always the only agent admitted.
++   *
++   * @generated from field: kagent.api.v1.SandboxAgentAccess agent_access = 5;
++   */
++  agentAccess?: SandboxAgentAccess | undefined;
+ };
+ 
+ /**
+@@ -120,7 +164,7 @@ export type CreateSandboxRequest = Message<"kagent.api.v1.CreateSandboxRequest">
+  * Use `create(CreateSandboxRequestSchema)` to create a new message.
+  */
+ export const CreateSandboxRequestSchema: GenMessage<CreateSandboxRequest> = /*@__PURE__*/
+-  messageDesc(file_kagent_api_v1_sandboxes, 1);
++  messageDesc(file_kagent_api_v1_sandboxes, 2);
+ 
+ /**
+  * @generated from message kagent.api.v1.CreateSandboxResponse
+@@ -137,7 +181,7 @@ export type CreateSandboxResponse = Message<"kagent.api.v1.CreateSandboxResponse
+  * Use `create(CreateSandboxResponseSchema)` to create a new message.
+  */
+ export const CreateSandboxResponseSchema: GenMessage<CreateSandboxResponse> = /*@__PURE__*/
+-  messageDesc(file_kagent_api_v1_sandboxes, 2);
++  messageDesc(file_kagent_api_v1_sandboxes, 3);
+ 
+ /**
+  * @generated from message kagent.api.v1.GetSandboxRequest
+@@ -154,7 +198,7 @@ export type GetSandboxRequest = Message<"kagent.api.v1.GetSandboxRequest"> & {
+  * Use `create(GetSandboxRequestSchema)` to create a new message.
+  */
+ export const GetSandboxRequestSchema: GenMessage<GetSandboxRequest> = /*@__PURE__*/
+-  messageDesc(file_kagent_api_v1_sandboxes, 3);
++  messageDesc(file_kagent_api_v1_sandboxes, 4);
+ 
+ /**
+  * @generated from message kagent.api.v1.GetSandboxResponse
+@@ -171,7 +215,7 @@ export type GetSandboxResponse = Message<"kagent.api.v1.GetSandboxResponse"> & {
+  * Use `create(GetSandboxResponseSchema)` to create a new message.
+  */
+ export const GetSandboxResponseSchema: GenMessage<GetSandboxResponse> = /*@__PURE__*/
+-  messageDesc(file_kagent_api_v1_sandboxes, 4);
++  messageDesc(file_kagent_api_v1_sandboxes, 5);
+ 
+ /**
+  * @generated from message kagent.api.v1.ListSandboxesRequest
+@@ -193,7 +237,7 @@ export type ListSandboxesRequest = Message<"kagent.api.v1.ListSandboxesRequest">
+  * Use `create(ListSandboxesRequestSchema)` to create a new message.
+  */
+ export const ListSandboxesRequestSchema: GenMessage<ListSandboxesRequest> = /*@__PURE__*/
+-  messageDesc(file_kagent_api_v1_sandboxes, 5);
++  messageDesc(file_kagent_api_v1_sandboxes, 6);
+ 
+ /**
+  * @generated from message kagent.api.v1.ListSandboxesResponse
+@@ -215,7 +259,7 @@ export type ListSandboxesResponse = Message<"kagent.api.v1.ListSandboxesResponse
+  * Use `create(ListSandboxesResponseSchema)` to create a new message.
+  */
+ export const ListSandboxesResponseSchema: GenMessage<ListSandboxesResponse> = /*@__PURE__*/
+-  messageDesc(file_kagent_api_v1_sandboxes, 6);
++  messageDesc(file_kagent_api_v1_sandboxes, 7);
+ 
+ /**
+  * @generated from message kagent.api.v1.SuspendSandboxRequest
+@@ -232,7 +276,7 @@ export type SuspendSandboxRequest = Message<"kagent.api.v1.SuspendSandboxRequest
+  * Use `create(SuspendSandboxRequestSchema)` to create a new message.
+  */
+ export const SuspendSandboxRequestSchema: GenMessage<SuspendSandboxRequest> = /*@__PURE__*/
+-  messageDesc(file_kagent_api_v1_sandboxes, 7);
++  messageDesc(file_kagent_api_v1_sandboxes, 8);
+ 
+ /**
+  * @generated from message kagent.api.v1.SuspendSandboxResponse
+@@ -249,7 +293,7 @@ export type SuspendSandboxResponse = Message<"kagent.api.v1.SuspendSandboxRespon
+  * Use `create(SuspendSandboxResponseSchema)` to create a new message.
+  */
+ export const SuspendSandboxResponseSchema: GenMessage<SuspendSandboxResponse> = /*@__PURE__*/
+-  messageDesc(file_kagent_api_v1_sandboxes, 8);
++  messageDesc(file_kagent_api_v1_sandboxes, 9);
+ 
+ /**
+  * @generated from message kagent.api.v1.ResumeSandboxRequest
+@@ -266,7 +310,7 @@ export type ResumeSandboxRequest = Message<"kagent.api.v1.ResumeSandboxRequest">
+  * Use `create(ResumeSandboxRequestSchema)` to create a new message.
+  */
+ export const ResumeSandboxRequestSchema: GenMessage<ResumeSandboxRequest> = /*@__PURE__*/
+-  messageDesc(file_kagent_api_v1_sandboxes, 9);
++  messageDesc(file_kagent_api_v1_sandboxes, 10);
+ 
+ /**
+  * @generated from message kagent.api.v1.ResumeSandboxResponse
+@@ -283,7 +327,7 @@ export type ResumeSandboxResponse = Message<"kagent.api.v1.ResumeSandboxResponse
+  * Use `create(ResumeSandboxResponseSchema)` to create a new message.
+  */
+ export const ResumeSandboxResponseSchema: GenMessage<ResumeSandboxResponse> = /*@__PURE__*/
+-  messageDesc(file_kagent_api_v1_sandboxes, 10);
++  messageDesc(file_kagent_api_v1_sandboxes, 11);
+ 
+ /**
+  * @generated from message kagent.api.v1.DeleteSandboxRequest
+@@ -300,7 +344,7 @@ export type DeleteSandboxRequest = Message<"kagent.api.v1.DeleteSandboxRequest">
+  * Use `create(DeleteSandboxRequestSchema)` to create a new message.
+  */
+ export const DeleteSandboxRequestSchema: GenMessage<DeleteSandboxRequest> = /*@__PURE__*/
+-  messageDesc(file_kagent_api_v1_sandboxes, 11);
++  messageDesc(file_kagent_api_v1_sandboxes, 12);
+ 
+ /**
+  * @generated from message kagent.api.v1.DeleteSandboxResponse
+@@ -317,7 +361,7 @@ export type DeleteSandboxResponse = Message<"kagent.api.v1.DeleteSandboxResponse
+  * Use `create(DeleteSandboxResponseSchema)` to create a new message.
+  */
+ export const DeleteSandboxResponseSchema: GenMessage<DeleteSandboxResponse> = /*@__PURE__*/
+-  messageDesc(file_kagent_api_v1_sandboxes, 12);
++  messageDesc(file_kagent_api_v1_sandboxes, 13);
+ 
+ /**
+  * SandboxService owns standalone scratch environments. Guest calls cannot target
 diff --git a/ui/src/mocks/fixtures.ts b/ui/src/mocks/fixtures.ts
-index 315e1f2c..9ce97da5 100644
+index 315e1f2c..89bd1600 100644
 --- a/ui/src/mocks/fixtures.ts
 +++ b/ui/src/mocks/fixtures.ts
 @@ -27,6 +27,7 @@ import type { Agent, AgentSpec, AgentStatus } from "@/api/domain/agents";
@@ -3013,7 +4390,7 @@ index 315e1f2c..9ce97da5 100644
  /** Only the fields the UI reads; a real SandboxTemplate also carries workload and substrate. */
  export const mockSandboxTemplates: SandboxTemplate[] = [
    sandboxTemplate("kagent", "python-sandbox", ["github-api", "retired-mirror"], {
-@@ -1065,4 +1079,76 @@ export const mockSandboxTemplates: SandboxTemplate[] = [
+@@ -1065,4 +1079,85 @@ export const mockSandboxTemplates: SandboxTemplate[] = [
      reason: "Applied",
      message: "All egress grants are admitted",
    }),
@@ -3033,6 +4410,9 @@ index 315e1f2c..9ce97da5 100644
 + * Dated relative to now rather than fixed, because the page shows time left: a
 + * fixture with a calendar date is an expired sandbox the day after it is written.
 + */
++/** Every agent acting for the creator: what a sandbox is unless it says otherwise. */
++const SHARED = { restricted: false, agents: [] };
++
 +export const mockSandboxes: Sandbox[] = [
 +  {
 +    // Ready, on the desktop-capable template: the row that offers a desktop.
@@ -3044,6 +4424,8 @@ index 315e1f2c..9ce97da5 100644
 +    operation: "unspecified",
 +    createdAt: minutesFromNow(-25),
 +    expiresAt: minutesFromNow(35),
++    // Kept to one agent, so the list has a restricted row with somebody in it.
++    agentAccess: { restricted: true, agents: [{ namespace: "kagent", name: "k8s-agent-7f3a91c" }] },
 +  },
 +  {
 +    // Ready, but its template has no desktop: no button.
@@ -3055,6 +4437,7 @@ index 315e1f2c..9ce97da5 100644
 +    operation: "unspecified",
 +    createdAt: minutesFromNow(-90),
 +    expiresAt: minutesFromNow(1350),
++    agentAccess: SHARED,
 +  },
 +  {
 +    // Desktop-capable but not up yet: capable is not the same as openable.
@@ -3066,6 +4449,7 @@ index 315e1f2c..9ce97da5 100644
 +    operation: "create",
 +    createdAt: minutesFromNow(-1),
 +    expiresAt: minutesFromNow(59),
++    agentAccess: SHARED,
 +  },
 +  {
 +    id: "f09b6e71-4a5c-4d82-b3e4-5f6a7b8c9d04",
@@ -3077,6 +4461,7 @@ index 315e1f2c..9ce97da5 100644
 +    failure: { reason: "WorkerUnavailable", message: "No worker in pool kagent-default had capacity." },
 +    createdAt: minutesFromNow(-200),
 +    expiresAt: minutesFromNow(40),
++    agentAccess: { restricted: true, agents: [] },
 +  },
 +  {
 +    // Somebody else's. The controller never lists it, and neither does the fake.
@@ -3088,10 +4473,11 @@ index 315e1f2c..9ce97da5 100644
 +    operation: "unspecified",
 +    createdAt: minutesFromNow(-10),
 +    expiresAt: minutesFromNow(50),
++    agentAccess: SHARED,
 +  },
  ];
 diff --git a/ui/src/mocks/mockBackend.test.ts b/ui/src/mocks/mockBackend.test.ts
-index 56efadca..62b5d6bd 100644
+index 56efadca..b5ffbd4f 100644
 --- a/ui/src/mocks/mockBackend.test.ts
 +++ b/ui/src/mocks/mockBackend.test.ts
 @@ -20,8 +20,9 @@ import { clearApiExtensions } from "@/api/extensionPoints";
@@ -3105,7 +4491,7 @@ index 56efadca..62b5d6bd 100644
  import { DISPOSABLE_CHECKPOINT, SEEDED_CHECKPOINT } from "./state";
  
  beforeAll(() => setApiTransport(mockTransport));
-@@ -215,6 +216,18 @@ const INPUTS = {
+@@ -215,6 +216,19 @@ const INPUTS = {
    "egressPolicies.delete": { namespace: "platform", name: "package-mirrors" },
    "sandboxTemplates.list": {},
  
@@ -3115,6 +4501,7 @@ index 56efadca..62b5d6bd 100644
 +    template: { namespace: "kagent", name: "desktop-sandbox" },
 +    requestId: "swept-sandbox",
 +    name: "Swept sandbox",
++    agentAccess: { restricted: true, agents: [{ namespace: "kagent", name: "k8s-agent-7f3a91c" }] },
 +  },
 +  // One nothing else here reads: the sweep is concurrent.
 +  "sandboxes.delete": { id: "f09b6e71-4a5c-4d82-b3e4-5f6a7b8c9d04" },
@@ -3124,7 +4511,7 @@ index 56efadca..62b5d6bd 100644
    "agentInstances.rename": {
  
      id: "6f1c9d20-1b7a-4a1e-9a3f-2c0d8e5b1a44",
-@@ -360,6 +373,66 @@ describe("the fixture backend", () => {
+@@ -360,6 +374,89 @@ describe("the fixture backend", () => {
      expect(all.length).toBeGreaterThan(scoped.length);
    });
  
@@ -3154,6 +4541,29 @@ index 56efadca..62b5d6bd 100644
 +      const first = await invoke("sandboxes.create", input);
 +      const second = await invoke("sandboxes.create", input);
 +      expect(second.id).toBe(first.id);
++    });
++
++    it("carries a shared sandbox and a restricted one, and reads an absent access as shared", async () => {
++      const rows = await invoke("sandboxes.list", {});
++      expect(rows.find((row) => row.id === READY_DESKTOP)?.agentAccess).toEqual({
++        restricted: true,
++        agents: [{ namespace: "kagent", name: "k8s-agent-7f3a91c" }],
++      });
++      expect(rows.some((row) => !row.agentAccess.restricted && row.agentAccess.agents.length === 0)).toBe(true);
++    });
++
++    it("stores the access a create chose, including restricted to nobody", async () => {
++      const template = { namespace: "kagent", name: "desktop-sandbox" };
++      const mine = await invoke("sandboxes.create", {
++        template,
++        requestId: "access-private",
++        agentAccess: { restricted: true, agents: [] },
++      });
++      expect(mine.agentAccess).toEqual({ restricted: true, agents: [] });
++      expect((await invoke("sandboxes.get", { id: mine.id })).agentAccess).toEqual({ restricted: true, agents: [] });
++
++      const shared = await invoke("sandboxes.create", { template, requestId: "access-shared" });
++      expect(shared.agentAccess).toEqual({ restricted: false, agents: [] });
 +    });
 +
 +    it("refuses a template that is not prepared", async () => {
@@ -3247,7 +4657,7 @@ index b1ac819b..97c16dfe 100644
 +  markDeleted(sandboxKey(id));
 +}
 diff --git a/ui/src/mocks/transport.ts b/ui/src/mocks/transport.ts
-index e0f0621e..579f4261 100644
+index e0f0621e..56660f5f 100644
 --- a/ui/src/mocks/transport.ts
 +++ b/ui/src/mocks/transport.ts
 @@ -90,6 +90,9 @@ import { ToolService } from "@/generated/kagent/api/v1/tools_pb";
@@ -3256,7 +4666,7 @@ index e0f0621e..579f4261 100644
  import { SandboxTemplateService } from "@/generated/kagent/api/v1/sandbox_templates_pb";
 +import { SandboxService, type SandboxSchema } from "@/generated/kagent/api/v1/sandboxes_pb";
 +import { ProcessService, ProcessState } from "@/generated/ateenv/v1alpha/guest_pb";
-+import { SANDBOX_ID_HEADER, type Sandbox } from "@/api/domain/sandboxes";
++import { SANDBOX_ID_HEADER, normalizeAgentAccess, type Sandbox } from "@/api/domain/sandboxes";
  import {
    destinationProblems,
    specProblems,
@@ -3270,7 +4680,7 @@ index e0f0621e..579f4261 100644
    allModels,
    allPromptDetails,
    allPromptSummaries,
-@@ -1881,3 +1887,171 @@ on(SandboxTemplateService.method.listSandboxTemplates, (input, call) => {
+@@ -1881,3 +1887,182 @@ on(SandboxTemplateService.method.listSandboxTemplates, (input, call) => {
        })),
    };
  });
@@ -3293,6 +4703,8 @@ index e0f0621e..579f4261 100644
 +    createdAt: stamp(row.createdAt),
 +    updatedAt: stamp(row.createdAt),
 +    expiresAt: stamp(row.expiresAt),
++    // Absent for shared, as the controller leaves it for a sandbox nobody restricted.
++    agentAccess: row.agentAccess.restricted ? row.agentAccess : undefined,
 +  };
 +}
 +
@@ -3336,6 +4748,14 @@ index e0f0621e..579f4261 100644
 +  if (input.name.length > 200) {
 +    throw new ConnectError("name must be at most 200 characters", Code.InvalidArgument);
 +  }
++  // The proto's own rules: agents only on a restricted access, and at most 32.
++  const access = input.agentAccess;
++  if (access && !access.restricted && access.agents.length > 0) {
++    throw new ConnectError("agent_access.agents may only be set when restricted is true", Code.InvalidArgument);
++  }
++  if (access && access.agents.length > 32) {
++    throw new ConnectError("agent_access.agents must have at most 32 items", Code.InvalidArgument);
++  }
 +  const ref = `${input.sandboxTemplate?.namespace ?? ""}/${input.sandboxTemplate?.name ?? ""}`;
 +  const template = mockSandboxTemplates.find((row) => row.ref === ref);
 +  if (!template) throw notFound(`SandboxTemplate ${ref}`);
@@ -3358,6 +4778,7 @@ index e0f0621e..579f4261 100644
 +    operation: "unspecified",
 +    createdAt: new Date(now).toISOString(),
 +    expiresAt: new Date(now + 60 * 60_000).toISOString(),
++    agentAccess: normalizeAgentAccess(access),
 +  });
 +  sandboxByRequest.set(input.requestId, sandbox.id);
 +  return { sandbox: sandboxMessage(sandbox) };
@@ -3550,14 +4971,137 @@ index ce03cddc..b6b64331 100644
        </div>
  
        <ConversationDetailsModal
+diff --git a/ui/src/pages/sandboxes/NewSandboxDialog.test.tsx b/ui/src/pages/sandboxes/NewSandboxDialog.test.tsx
+new file mode 100644
+index 00000000..a20a5b27
+--- /dev/null
++++ b/ui/src/pages/sandboxes/NewSandboxDialog.test.tsx
+@@ -0,0 +1,116 @@
++import { ThemeProvider } from "@emotion/react";
++import { fireEvent, render, screen, waitFor } from "@testing-library/react";
++import { ConfigProvider } from "antd";
++import { SWRConfig } from "swr";
++import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
++import { apiClient, type Sandbox } from "@/api";
++import { setApiTransport } from "@/api/transport";
++import { mockTransport } from "@/mocks/transport";
++import { themeFor } from "@/theme/theme";
++import { NewSandboxDialog } from "./NewSandboxDialog";
++
++// The templates and agents come from the fixture backend; only the create is watched.
++beforeAll(() => setApiTransport(mockTransport));
++afterAll(() => setApiTransport(undefined));
++
++const CREATED: Sandbox = {
++  id: "11111111-2222-4333-8444-555555555555",
++  name: "",
++  creator: "alice@example.com",
++  template: "kagent/desktop-sandbox",
++  state: "ready",
++  operation: "unspecified",
++  createdAt: "",
++  expiresAt: "",
++  agentAccess: { restricted: false, agents: [] },
++};
++
++let create: ReturnType<typeof vi.spyOn>;
++beforeEach(() => {
++  window.history.replaceState({}, "", "/?mock=ok");
++  create = vi.spyOn(apiClient.sandboxes, "create").mockResolvedValue(CREATED);
++});
++afterEach(() => vi.restoreAllMocks());
++
++function open() {
++  const onClose = vi.fn();
++  render(
++    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
++      <ConfigProvider theme={{ token: { motion: false } }}>
++        <ThemeProvider theme={themeFor("dark")}>
++          <NewSandboxDialog onClose={onClose} />
++        </ThemeProvider>
++      </ConfigProvider>
++    </SWRConfig>,
++  );
++  return onClose;
++}
++
++/** Picks an option of the select with this test id, by the text the option shows. */
++async function choose(testId: string, option: string) {
++  const select = screen.getByTestId(testId);
++  fireEvent.mouseDown(select.querySelector(".ant-select-selector, .ant-select-content") ?? select);
++  const options = await screen.findAllByText(option, { selector: ".ant-select-item-option *, .ant-select-item-option-content" });
++  fireEvent.click(options[options.length - 1]);
++}
++
++const submit = () => fireEvent.click(screen.getByTestId("sandbox-create-submit"));
++const lastInput = () => create.mock.calls.at(-1)?.[0] as Parameters<typeof apiClient.sandboxes.create>[0];
++
++describe("NewSandboxDialog agent access", () => {
++  it("shares with every agent by default, by sending no access at all", async () => {
++    const onClose = open();
++    await choose("sandbox-template-select", "kagent/desktop-sandbox");
++    submit();
++    await waitFor(() => expect(onClose).toHaveBeenCalled());
++    expect(lastInput().template).toEqual({ namespace: "kagent", name: "desktop-sandbox" });
++    expect(lastInput().agentAccess).toBeUndefined();
++    expect(screen.queryByTestId("sandbox-access-agents")).not.toBeInTheDocument();
++  });
++
++  it("sends a restricted access with nobody in it when chosen agents is left empty", async () => {
++    const onClose = open();
++    await choose("sandbox-template-select", "kagent/desktop-sandbox");
++    fireEvent.click(screen.getByTestId("sandbox-access-chosen"));
++    expect(await screen.findByTestId("sandbox-access-agents")).toBeInTheDocument();
++    submit();
++    await waitFor(() => expect(onClose).toHaveBeenCalled());
++    expect(lastInput().agentAccess).toEqual({ restricted: true, agents: [] });
++  });
++
++  it("sends the chosen agents as namespace and name", async () => {
++    const onClose = open();
++    await choose("sandbox-template-select", "kagent/desktop-sandbox");
++    fireEvent.click(screen.getByTestId("sandbox-access-chosen"));
++    await screen.findByTestId("sandbox-access-agents");
++    await choose("sandbox-access-agents", "kagent/k8s-agent-7f3a91c");
++    submit();
++    await waitFor(() => expect(onClose).toHaveBeenCalled());
++    expect(lastInput().agentAccess).toEqual({
++      restricted: true,
++      agents: [{ namespace: "kagent", name: "k8s-agent-7f3a91c" }],
++    });
++  });
++
++  it("keeps the request id for a retry of the same input and replaces it when the access changes", async () => {
++    create.mockRejectedValue(new Error("deadline exceeded"));
++    open();
++    await choose("sandbox-template-select", "kagent/desktop-sandbox");
++    submit();
++    await screen.findByTestId("sandbox-create-error");
++    submit();
++    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
++    fireEvent.click(screen.getByTestId("sandbox-access-chosen"));
++    submit();
++    await waitFor(() => expect(create).toHaveBeenCalledTimes(3));
++
++    const ids = create.mock.calls.map((call: unknown[]) => (call[0] as { requestId: string }).requestId);
++    expect(ids[1]).toBe(ids[0]);
++    expect(ids[2]).not.toBe(ids[0]);
++  });
++
++  it("says the choice is permanent", () => {
++    open();
++    expect(screen.getByText("This cannot be changed after the sandbox is created.")).toBeInTheDocument();
++  });
++});
 diff --git a/ui/src/pages/sandboxes/NewSandboxDialog.tsx b/ui/src/pages/sandboxes/NewSandboxDialog.tsx
 new file mode 100644
-index 00000000..87c9b463
+index 00000000..999f9cf1
 --- /dev/null
 +++ b/ui/src/pages/sandboxes/NewSandboxDialog.tsx
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,259 @@
 +import { useMemo, useRef, useState } from "react";
-+import { Input, Modal, Select, Tag } from "antd";
++import { Input, Modal, Radio, Select, Tag, Typography } from "antd";
++import { useTheme } from "@emotion/react";
 +import { SubmitError } from "@/components/common/SubmitError";
 +import { ReadError } from "@/components/common/ReadError";
 +import { FormField } from "@/components/form/FormField";
@@ -3569,13 +5113,20 @@ index 00000000..87c9b463
 +  isSandboxTemplateReady,
 +  parseRef,
 +  sandboxLabel,
++  useAgentsAcrossNamespaces,
 +  useInvalidateSandboxes,
 +  useSandboxTemplates,
++  type SandboxAgentAccess,
 +} from "@/api";
 +import { randomId } from "@/api/randomId";
 +
++const { Text } = Typography;
++
 +/** `CreateSandboxRequest.name` is capped at 200 by the proto's own validation. */
 +const MAX_SANDBOX_NAME_LENGTH = 200;
++
++/** `SandboxAgentAccess.agents` is capped at 32 by the proto's own validation. */
++const MAX_ACCESS_AGENTS = 32;
 +
 +/**
 + * Creates a sandbox from a prepared template.
@@ -3586,12 +5137,30 @@ index 00000000..87c9b463
 + * same id and the same input answers with the sandbox the first attempt made, and
 + * the same id with different input is refused. So the id is kept for as long as
 + * what is being asked for stays the same — "Try again" after a timeout cannot make a
-+ * second sandbox — and replaced the moment the template or the name changes.
++ * second sandbox — and replaced the moment the template, the name or the agent access
++ * changes.
++ *
++ * ## Agent access
++ *
++ * Chosen here and nowhere else: the API has no update for it, so the dialog says so
++ * rather than letting the choice look like a setting that can be revisited. "Only
++ * chosen agents" with nobody chosen is a real answer — a sandbox no agent can use —
++ * and is sent as such, not folded back into the default.
 + */
 +export function NewSandboxDialog({ onClose }: { onClose: () => void }) {
 +  // Every namespace the caller may read: a sandbox is not namespaced, only its template is.
 +  const templates = useSandboxTemplates();
 +  const invalidateSandboxes = useInvalidateSandboxes();
++
++  const theme = useTheme();
++  // Every namespace the caller may read, as the Agents page lists them.
++  const agents = useAgentsAcrossNamespaces(null);
++  const [restricted, setRestricted] = useState(false);
++  const [agentRefs, setAgentRefs] = useState<string[]>([]);
++  const agentOptions = useMemo(
++    () => (agents.data ?? []).map((agent) => ({ value: agent.ref, label: agent.ref })),
++    [agents.data],
++  );
 +
 +  const [templateRef, setTemplateRef] = useState<string>();
 +  const [name, setName] = useState("");
@@ -3618,14 +5187,22 @@ index 00000000..87c9b463
 +    [templates.data],
 +  );
 +
-+  const validation = useSubmitValidation(
-+    templateRef ? [] : [{ field: "template" as const, message: "Choose a sandbox template." }],
-+  );
++  const validation = useSubmitValidation<"template" | "agents">([
++    ...(templateRef ? [] : [{ field: "template" as const, message: "Choose a sandbox template." }]),
++    ...(restricted && agentRefs.length > MAX_ACCESS_AGENTS
++      ? [{ field: "agents" as const, message: `Choose at most ${MAX_ACCESS_AGENTS} agents.` }]
++      : []),
++  ]);
 +
 +  async function create() {
 +    if (isCreating || !validation.attempt() || !templateRef) return;
 +    const trimmed = name.trim();
-+    const input = JSON.stringify([templateRef, trimmed]);
++    // Left out entirely when shared, which is what an absent access means. Sorted, so
++    // the same agents picked in another order are the same request.
++    const agentAccess: SandboxAgentAccess | undefined = restricted
++      ? { restricted: true, agents: [...agentRefs].sort().map(parseRef) }
++      : undefined;
++    const input = JSON.stringify([templateRef, trimmed, agentAccess ?? null]);
 +    if (request.current?.input !== input) request.current = { input, id: randomId() };
 +
 +    setCreating(true);
@@ -3635,6 +5212,7 @@ index 00000000..87c9b463
 +        template: parseRef(templateRef),
 +        requestId: request.current.id,
 +        name: trimmed || undefined,
++        agentAccess,
 +      });
 +      // Swallowed for the reason `useDeleteConfirm` gives: a failed re-read after a
 +      // successful create must not report the create as failed.
@@ -3697,6 +5275,78 @@ index 00000000..87c9b463
 +          onPressEnter={() => void create()}
 +        />
 +      </FormField>
++      <FormField
++        label="Agent access"
++        required
++        htmlFor="sandbox-access-field"
++        extra="This cannot be changed after the sandbox is created."
++      >
++        <Radio.Group
++          id="sandbox-access-field"
++          aria-label="Agent access"
++          data-testid="sandbox-access"
++          value={restricted ? "chosen" : "all"}
++          onChange={(event) => setRestricted(event.target.value === "chosen")}
++          css={{ display: "flex", flexDirection: "column", gap: theme.space(2) }}
++          options={[
++            {
++              value: "all",
++              label: (
++                <span data-testid="sandbox-access-all">
++                  All my agents
++                  <Text css={{ display: "block", color: theme.color.textMuted, fontSize: 12 }}>
++                    Any agent you talk to can use this sandbox.
++                  </Text>
++                </span>
++              ),
++            },
++            {
++              value: "chosen",
++              label: (
++                <span data-testid="sandbox-access-chosen">
++                  Only chosen agents
++                  <Text css={{ display: "block", color: theme.color.textMuted, fontSize: 12 }}>
++                    Only these agents can see or use it. You can always use it yourself. Leave
++                    empty to keep it to yourself.
++                  </Text>
++                </span>
++              ),
++            },
++          ]}
++        />
++      </FormField>
++      {restricted ? (
++        <FormField label="Agents" required={false} {...validation.field("agents")}>
++          <Select
++            id="sandbox-access-agents-field"
++            data-testid="sandbox-access-agents"
++            mode="multiple"
++            css={{ width: "100%" }}
++            showSearch
++            optionFilterProp="value"
++            placeholder={
++              agents.error
++                ? "Could not load your agents"
++                : agents.isEmpty
++                  ? "You have no agents"
++                  : "No agents: only you can use it"
++            }
++            loading={agents.isLoading}
++            value={agentRefs}
++            options={agentOptions}
++            onChange={(value: string[]) => setAgentRefs(value)}
++          />
++        </FormField>
++      ) : null}
++      {restricted && agents.error ? (
++        <ReadError
++          resource="agents"
++          error={agents.error}
++          type="warning"
++          testId="sandbox-access-agents-error"
++          onRetry={agents.refresh}
++        />
++      ) : null}
 +      {failure !== undefined ? (
 +        <SubmitError
 +          error={failure}
@@ -3818,12 +5468,12 @@ index 00000000..60c8ed95
 +}
 diff --git a/ui/src/pages/sandboxes/SandboxesPage.tsx b/ui/src/pages/sandboxes/SandboxesPage.tsx
 new file mode 100644
-index 00000000..d458d6c7
+index 00000000..20c2df2c
 --- /dev/null
 +++ b/ui/src/pages/sandboxes/SandboxesPage.tsx
-@@ -0,0 +1,198 @@
+@@ -0,0 +1,216 @@
 +import { useMemo, useState } from "react";
-+import { Button, Space, Table, Tooltip, Typography } from "antd";
++import { Button, Space, Table, Tag, Tooltip, Typography } from "antd";
 +import type { ColumnsType } from "antd/es/table";
 +import { Monitor, Plus } from "lucide-react";
 +import { useTheme } from "@emotion/react";
@@ -3836,6 +5486,8 @@ index 00000000..d458d6c7
 +import { NOT_REPORTED, operationAppearance } from "@/components/agent-instances/instanceLabels";
 +import { buildPath, paths } from "@/router/routes";
 +import {
++  agentAccessDescription,
++  agentAccessLabel,
 +  apiClient,
 +  canOpenDesktop,
 +  expiresIn,
@@ -3923,6 +5575,22 @@ index 00000000..d458d6c7
 +              </Text>
 +            ) : null}
 +          </Space>
++        ),
++      },
++      {
++        // Text tags, like the state beside it: no cell in this table carries an icon.
++        title: "Agent access",
++        key: "agentAccess",
++        render: (_, row) => (
++          <Tooltip title={agentAccessDescription(row.agentAccess)}>
++            <Tag
++              data-testid={`sandbox-access-${row.id}`}
++              data-restricted={String(row.agentAccess.restricted)}
++              css={{ marginInlineEnd: 0 }}
++            >
++              {agentAccessLabel(row.agentAccess)}
++            </Tag>
++          </Tooltip>
 +        ),
 +      },
 +      {

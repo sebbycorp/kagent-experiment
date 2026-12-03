@@ -72,6 +72,62 @@ Watching mode. It shows the sandbox the conversation mentions, or your newest
 desktop sandbox, with a picker to switch. Shared conversations do not get the
 panel: a share link grants no sandbox access.
 
+## Private and shared sandboxes
+
+A sandbox always belongs to one person. On top of that, each sandbox says which
+of that person's agents may use it:
+
+| Setting | Who can use it |
+| --- | --- |
+| **All my agents** (default) | You, and any agent acting for you |
+| **Only chosen agents** | You, and only the agents you list |
+| **Only chosen agents**, none listed | You alone; no agent |
+
+An agent that is not admitted cannot list the sandbox, read it, run anything in
+it or delete it. To that agent it does not exist. You can always use your own
+sandbox from the UI or CLI, whatever the setting, and it never gives another
+person access.
+
+How to set it, at creation only (it cannot be changed afterwards):
+
+- **UI:** New sandbox, then Agent access.
+- **CLI:** `kagent sandbox create desktop --request-id ID --agent desktop-operator`
+  (repeat `--agent`), or `--private` for no agents.
+- **An agent:** `create_sandbox` with `private: true` makes a sandbox only that
+  agent, and you, can use. An agent cannot admit other agents.
+
+### How the controller knows which agent is calling
+
+Before this change it did not. An agent's calls to the sandbox tools carried no
+identity, so the controller saw them as the user.
+
+kagent already has the missing piece. For calls to the controller, the Substrate
+egress gateway replaces the `Authorization` header an agent sends with that
+agent's signed token, and the controller verifies it and resolves the
+conversation, the Agent it runs, and the person who started it. The agent cannot
+forge this: the gateway overwrites whatever value it sends.
+
+So agents that use sandboxes are bound to a second MCP server entry,
+[`kagent-api-agent`](../manifests/remotemcpserver-kagent-api-agent.yaml), which
+is the same endpoint plus a placeholder `Authorization` header for the gateway
+to replace. The sandbox service then treats such a caller as acting for the
+conversation's creator, as that Agent, and applies the sandbox's access list.
+
+Verified with two real agents and four sandboxes: each agent listed the shared
+sandboxes and the ones restricted to it, and got nothing back for the private
+one or the one restricted to the other agent. A sandbox an agent created with
+`private: true` belonged to the user and admitted only that agent.
+
+### What this does not cover
+
+- **An agent bound to the stock `kagent-api`.** It sends no `Authorization`
+  header, so nothing is replaced. With authentication off, as in this lab, the
+  controller treats it as the user and it sees every sandbox. With
+  authentication on it would be refused instead; that was not tested.
+- **A person.** Access lists are about agents. Anyone who can act as you can use
+  all your sandboxes.
+- **Changing your mind.** There is no update; create a new sandbox.
+
 ## Ownership: whose sandbox is it?
 
 A sandbox belongs to one identity. An agent calling the sandbox tools acts as

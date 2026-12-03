@@ -62,6 +62,12 @@ could not. In rough order of importance:
 16. **A link between a session and its sandboxes**, so the chat panel does not
     have to guess from the transcript.
 
+17. **Agent access is a policy change, not just a feature.** Upstream denies
+    verified agent callers sandbox access by design. Admitting them, bounded by
+    their owner's permission and a per-sandbox list, needs a maintainer
+    decision, an update RPC, E2E coverage, and a default for the stock
+    `kagent-api` server so identification is not opt-in per agent.
+
 ## Open questions for maintainers
 
 - Is a human-interactive desktop in scope for standalone sandboxes, or should

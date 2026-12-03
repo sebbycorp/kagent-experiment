@@ -1,0 +1,24 @@
+# kagent's own API tools, for agents that must be identified.
+#
+# It points at the same endpoint as the stock `kagent-api` server. The one
+# difference is the Authorization header: for calls to the controller, the
+# Substrate egress gateway replaces whatever value an agent sends with that
+# agent's signed identity token. The controller then knows which Agent is
+# calling and for which user, and can apply a sandbox's agent access list.
+#
+# An agent bound to the stock `kagent-api` sends no such header. With kagent's
+# authentication off, as in this lab, the controller then treats it as the user,
+# and a sandbox's agent access list does not apply to it. Bind agents that use
+# sandboxes to this server instead.
+apiVersion: api.kagent.dev/v1alpha3
+kind: RemoteMCPServer
+metadata:
+  name: kagent-api-agent
+  namespace: kagent
+spec:
+  description: kagent API tools, called with the agent's own signed identity
+  protocol: STREAMABLE_HTTP
+  url: http://kagent-controller.kagent.svc.cluster.local:8083/mcp
+  headersFrom:
+    - name: Authorization
+      value: Bearer replaced-by-the-egress-gateway

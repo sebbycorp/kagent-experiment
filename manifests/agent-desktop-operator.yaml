@@ -30,6 +30,10 @@ spec:
       kagent/desktop if there is one. Otherwise call create_sandbox with
       namespace "kagent", template "desktop", a fresh request_id, and tell the
       user the sandbox id.
+    - If the user asks for a private sandbox, or one only you may use, pass
+      private: true to create_sandbox. Their other agents then cannot see it.
+      You cannot see sandboxes the user restricted to other agents; if one you
+      were told about is missing, say you are not allowed to use it.
     - Start the desktop with start_sandbox_process, command
       ["/usr/local/bin/start-desktop.sh"]. It is safe to run again.
 
@@ -85,7 +89,9 @@ spec:
     - mcp:
         server:
           kind: RemoteMCPServer
-          name: kagent-api
+          # Not the stock kagent-api: this one makes the agent identify itself,
+          # which is what lets a sandbox be restricted to chosen agents.
+          name: kagent-api-agent
         tools:
           - list_sandbox_templates
           - list_sandboxes

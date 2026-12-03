@@ -15,6 +15,7 @@ k -n kagent create secret generic kagent-openai --from-literal=OPENAI_API_KEY="$
   --dry-run=client -o yaml | k apply -f - >/dev/null
 
 step "Create the desktop-operator agent"
+k apply -f "$LAB_ROOT/manifests/remotemcpserver-kagent-api-agent.yaml"
 k apply -f "$LAB_ROOT/manifests/agent-desktop-operator.yaml"
 k -n kagent wait agent/desktop-operator --for=condition=Ready --timeout=10m
 

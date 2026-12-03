@@ -2,7 +2,7 @@
 
 Base: `kagent-dev/kagent` `main` at `a34958f3`. Full diff:
 [`patches/kagent-sandbox-desktop.patch`](../patches/kagent-sandbox-desktop.patch)
-(43 files, +3417/−14, most of it UI, fixtures and `yarn.lock`). The patch is not
+(most of it UI, fixtures, generated code and `yarn.lock`). The patch is not
 committed or pushed anywhere; it exists only in this repository.
 
 ## feat(sandbox): relay a sandbox desktop to the browser over WebSocket
@@ -13,8 +13,8 @@ Adds `GET /api/sandboxes/{id}/vnc`, a WebSocket endpoint on the controller that
 relays to port 6080 inside a standalone sandbox through the Substrate router's
 CONNECT listener, and a Sandboxes page in the UI with an embedded noVNC viewer.
 
-No change to CRDs, protobuf, SQL, Helm templates, nginx config, the sandbox
-guest, or Substrate.
+The protobuf API gains sandbox agent access (additive). No change to CRDs, SQL,
+Helm templates, nginx config, the sandbox guest, or Substrate.
 
 ### Controller (`go/`: 4 existing files touched, 4 new files)
 
@@ -49,6 +49,20 @@ origin; `404` not the caller's sandbox; `409` not ready, suspended or expired;
 | Take-over toggle | `DesktopSession` has Watching / I'm driving. It sets noVNC's `viewOnly` and calls the new `sandboxes.setDesktopControl` operation, which runs `desktop-control human` or `desktop-control agent` in the sandbox. Hands back on disconnect, dropped connection and unmount. |
 | Clipboard | Paste to desktop (`rfb.clipboardPasteFrom`, with a text-box fallback when the browser refuses clipboard read) and Copy from desktop (RFB `clipboard` event). |
 | Chat panel | `ConversationDesktopPanel`, lazy-loaded from a monitor icon on `AgentConversationPage`. Picks the sandbox by scanning the transcript (text and tool payloads) for the caller's desktop sandbox IDs, else the newest; has a picker. Takes two thirds of the width beside the chat. Not on the shared-conversation page. |
+
+### Sandbox agent access
+
+| File | Change |
+| --- | --- |
+| `proto/kagent/api/v1/sandboxes.proto` (+ generated Go and TypeScript) | New `SandboxAgentAccess { restricted, agents }`; `agent_access` on `Sandbox` and `CreateSandboxRequest`. Additive. |
+| `core/internal/service/sandbox/service.go` | Every operation resolves a `caller`: an owner, and for a verified runtime caller the Agent it is. `authorized` and `List` refuse or hide sandboxes that do not admit that Agent. An agent creating a restricted sandbox is the only agent admitted. |
+| `core/internal/service/sandbox/guest.go` | A runtime caller's credential is not forwarded to the router. |
+| `core/internal/runtimeauth/authorizer.go` | Verified agent callers may use `Sandbox` and read `SandboxTemplate`, exactly as far as their Session's creator may. **This reverses an upstream test that denied agents sandbox access.** |
+| `core/internal/mcp/sandboxes.go` | `create_sandbox` takes `private`. |
+| `core/cli/internal/commands/sandbox/sandbox.go` | `--agent` (repeatable) and `--private` on `sandbox create`. |
+| `core/pkg/app/app.go` | Wires the calling-Agent resolver into the sandbox service. |
+| UI | Agent access choice in the New sandbox dialog, an "Agent access" column, and a marker in the chat panel's picker. |
+| Tests | `access_test.go` for the admission rules; `authorizer_test.go` for agents following their owner's permission. |
 
 ### Test plan
 

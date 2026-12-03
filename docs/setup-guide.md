@@ -276,6 +276,23 @@ spec:
 A sandbox belongs to the person, not the agent: every agent you talk to sees the
 same sandboxes you do.
 
+## Private and shared sandboxes
+
+```bash
+# shared with all your agents (the default)
+kagent sandbox create desktop --request-id a1 --name shared
+
+# only desktop-operator may use it
+kagent sandbox create desktop --request-id a2 --name mine --agent desktop-operator
+
+# no agent at all
+kagent sandbox create desktop --request-id a3 --name just-me --private
+```
+
+The same choice is in the UI under New sandbox, Agent access. It applies to
+agents bound to the `kagent-api-agent` MCP server, which `07-agent.sh` installs
+and `desktop-operator` uses. Why that matters: [agent-access.md](agent-access.md#private-and-shared-sandboxes).
+
 ## Where your files go
 
 | Save it in | After suspend and resume | After the sandbox is deleted or expires |

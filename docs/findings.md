@@ -37,6 +37,11 @@ on 2026-12-03.
 | 26 | Desktop panel inside an agent conversation | Opened a conversation, clicked the monitor icon; panel connected in Watching mode on the right sandbox | Pass |
 | 29 | The setup guide works from nothing | Deleted the cluster and ran scripts 01, 02, 03, 04, 05, 07 and `status.sh` in order with no manual steps; every status check passed and the agent read the screen correctly | Pass |
 | 30 | Command-line tools work in the sandbox | Checked 19 commands are present; `git clone` from GitHub over HTTPS, `curl` to api.github.com, a scripted vim edit and `python3 -m venv` all succeeded | Pass |
+| 31 | A sandbox restricted to an agent is invisible to another agent | Two agents, four sandboxes (shared, private, one per agent). Each agent listed only the shared ones and its own; `get_sandbox` on the others returned nothing | Pass |
+| 32 | A private sandbox admits no agent but still its owner | The owner listed and deleted it from the CLI and UI; neither agent could see it | Pass |
+| 33 | An agent can create a sandbox only it may use | `create_sandbox` with `private: true`: the sandbox belonged to the user and listed only that agent | Pass |
+| 34 | An agent on the identified connection can still do everything | `desktop-operator` on `kagent-api-agent` started the desktop, opened a page, took and read a screenshot | Pass |
+| 35 | The access option in the UI | Created a sandbox restricted to one agent from the dialog; the table showed "1 agent" | Pass |
 | 14 | Unit tests | `go test` for `sandboxdesktop`, `substrate`, `service/sandbox`, `api/...`; UI typecheck, lint, build, 1311 unit tests | Pass (see note) |
 
 Not verified:
@@ -55,7 +60,8 @@ Not verified:
 - **Multiple controller replicas, router restarts, actor moving between workers.**
 - **The Vite dev server proxying the WebSocket to a live controller.** `ws: true`
   was added to the dev proxy; only the nginx path was tested live.
-- kagent's E2E suite, `make -C go lint`, and `helm unittest` were not run.
+- kagent's E2E suite, `make -C go lint`, `make proto-breaking` and `helm unittest` were not run. The `grpcserver` Go suite could not run here: it needs Kubernetes test binaries that are not installed.
+- **Agent access with authentication on**, and with more than two agents.
 
 Note on UI unit tests: on Node 26 the suite needs
 `NODE_OPTIONS=--no-experimental-webstorage` or four suites fail on
@@ -151,6 +157,28 @@ Google Chrome has no Linux ARM build, so on an Apple Silicon host the browser
 is Chromium. Its own sandbox does not start under gVisor as an unprivileged
 user, so it runs with `--no-sandbox`; the kagent sandbox is the isolation.
 
+### Agents were anonymous to the sandbox tools
+
+An agent's MCP calls to kagent's own API carried no identity. With
+authentication off the controller filed them under the default user, which is
+why "the agent uses my sandbox" worked at all, and why nothing could tell two
+agents apart. The fix was not new machinery but a header: the egress gateway
+already swaps an agent's `Authorization` header for a signed token on calls to
+the controller, and the controller already verifies such tokens. Agents simply
+were not sending a header to swap.
+
+Two follow-on changes were needed. kagent's authorizer refused verified agent
+callers any sandbox access, and the code that forwards a caller's credentials to
+the sandbox rejected them too (an agent's token must not leave the controller,
+so for agents nothing is forwarded).
+
+### kagent's sandbox tools hide errors from the model
+
+A refused `get_sandbox` came back to the agent as an object with empty fields,
+and a refused `list_sandboxes` as an empty list, rather than as an error. That
+is how the existing MCP tools report failures; it is harmless here but it made
+the first probe confusing.
+
 ### The golden snapshot is not a problem for a desktop
 
 kagent snapshots the template with only its guest running, and the desktop is
@@ -191,6 +219,9 @@ and was not.
 | Egress is GitHub only | Lab choice. Everything else is blocked (verified) | Add origins to an `EgressPolicy` the template selects |
 | The browser runs with `--no-sandbox` | Chromium's sandbox needs kernel features gVisor does not give an unprivileged process | Acceptable inside a sandbox whose job is isolation; revisit on the microVM class |
 | Agents on the `kagent` harness cannot see the screen | That harness withholds tool images from the model | Use Codex or Claude harnesses; or pass images to the model in the Go ADK; or add OCR to the image for a text-only view |
+| Agent access can be sidestepped by an unidentified agent | An agent bound to the stock `kagent-api` server sends no identity; with authentication off the controller treats it as the user | Turn authentication on (untested here), or make the stock server send the header too, which changes how every agent's Session tools are authorized |
+| Agent access is fixed at creation | No update RPC was added | An `UpdateSandboxAccess` RPC and a store method |
+| An identified agent cannot list templates | The authorizer allows it to read a named SandboxTemplate, not to list them. `list_sandbox_templates` was not tested on this path | Add a list scope for templates |
 | The take-over lock is cooperative | A marker file plus an `xdotool` wrapper in the image. The wrapper refuses chained subcommands, script files and stdin while a person drives (an earlier version checked only the first word and could be bypassed with `search ... type`). It still is not a security boundary: everything in the sandbox runs as one user, so a process can call `/usr/bin/xdotool` or remove the marker. kagent knows nothing about it | A real control lease in the sandbox service, enforced where input is injected |
 | A closed tab can strand the lock | Hand-back runs on disconnect, dropped connection and page leave, but not when the tab is killed | A heartbeat with expiry on the marker |
 | The chat-to-sandbox link is a guess | The panel scans the conversation for sandbox IDs and falls back to the newest desktop sandbox | A first-class association between a session and the sandboxes it uses |

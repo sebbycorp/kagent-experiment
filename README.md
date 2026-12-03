@@ -16,6 +16,10 @@ you can watch, take the mouse and keyboard ("I'm driving", which blocks the
 agent's input until you hand back), and copy and paste between your computer and
 the desktop.
 
+Each sandbox is either **shared with all your agents** or **restricted to the
+agents you choose** (or to none, which keeps it to yourself). You can always use
+your own sandbox. See [Private and shared sandboxes](docs/agent-access.md#private-and-shared-sandboxes).
+
 **Status: works end to end on Kind, lab quality.** Verified on 2026-12-03
 against kagent `main` at `a34958f3` (v1.0.0-rc3-97) and Substrate
 v1.1.0-alpha1, on an arm64 Mac with the gVisor sandbox class. See
@@ -102,6 +106,9 @@ export OPENAI_API_KEY=...                  # never commit it
 - **Fixed 1280x800 screen**, scaled in the browser; no clipboard or audio.
 - **The browser reaches GitHub only.** Sandboxes have no egress by default; the
   lab attaches an `EgressPolicy` for GitHub. Every other site fails to load.
+- **Agent access needs the agent to be identified.** It applies to agents bound
+  to the `kagent-api-agent` MCP server. With kagent's authentication off, an
+  agent bound to the stock `kagent-api` is seen as you and sees every sandbox.
 - **The take-over lock is cooperative.** It blocks the agent's `xdotool`; it is
   not a kagent permission, and closing the browser tab while driving leaves the
   agent locked out until someone hands back.
