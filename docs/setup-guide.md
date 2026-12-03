@@ -107,7 +107,7 @@ bookworm-slim, pinned by digest), pushes it, writes the resulting
 digest into [`manifests/sandboxtemplate-desktop.yaml`](../manifests/sandboxtemplate-desktop.yaml),
 applies the template and waits for `Ready`.
 
-The image (about 380 MB) contains:
+The image (about 475 MB) contains:
 
 | Purpose | Packages |
 | --- | --- |
@@ -116,7 +116,7 @@ The image (about 380 MB) contains:
 | The three desktop apps | xterm (**Terminal**), Chromium (**Browser**), pcmanfm (**Files**) |
 | For agents | scrot and a `desktop-screenshot` helper, xdotool, xclip and a `desktop-clipboard` helper |
 | Sharing with a person | `desktop-control` (who is driving) and an `xdotool` wrapper that enforces it; autocutsel so copying in the desktop reaches the browser |
-| General | Python 3 with Tk, git, curl |
+| Command line | vim (`vi`), nano, less; curl, wget, git, `gh` (GitHub CLI), ssh client; jq, ripgrep, tree, zip/unzip; Python 3 with pip and venv; make; htop |
 
 The desktop starts empty. The three launchers sit in the middle of the bottom
 bar; open windows appear at its left and the date and time at its right. The

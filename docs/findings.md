@@ -36,6 +36,7 @@ on 2026-12-03.
 | 25 | The agent is blocked while a person drives | Marked human control, asked the agent to type; xdotool exited 75, the agent reported it was waiting, no file was written | Pass |
 | 26 | Desktop panel inside an agent conversation | Opened a conversation, clicked the monitor icon; panel connected in Watching mode on the right sandbox | Pass |
 | 29 | The setup guide works from nothing | Deleted the cluster and ran scripts 01, 02, 03, 04, 05, 07 and `status.sh` in order with no manual steps; every status check passed and the agent read the screen correctly | Pass |
+| 30 | Command-line tools work in the sandbox | Checked 19 commands are present; `git clone` from GitHub over HTTPS, `curl` to api.github.com, a scripted vim edit and `python3 -m venv` all succeeded | Pass |
 | 14 | Unit tests | `go test` for `sandboxdesktop`, `substrate`, `service/sandbox`, `api/...`; UI typecheck, lint, build, 1311 unit tests | Pass (see note) |
 
 Not verified:
@@ -45,7 +46,7 @@ Not verified:
 - **Any auth mode other than `insecure`.** The handler uses the same
   authenticator as `/mcp`, but trusted-proxy and OIDC were not exercised.
 - **amd64, and the microVM sandbox class.**
-- **Signing in to GitHub or cloning over HTTPS from the desktop.** Only anonymous page loads and `curl` were tested.
+- **Signing in to GitHub (browser or `gh auth login`), pushing, and SSH.** Anonymous page loads, `curl` and an HTTPS clone were tested. SSH to GitHub will not work: egress allows HTTPS only. `pip install` will not work either: PyPI is not in the egress policy.
 - **The clipboard fallback text box, fullscreen dialogs, and the narrow-screen layout of the chat panel** (unit-tested or CSS only, not exercised live).
 - **Non-text clipboard content, and text outside Latin-1.** VNC's basic clipboard is Latin-1.
 - **The transcript scan against a long real conversation.** The panel chose the right sandbox in the cases tried; with one desktop sandbox it cannot choose wrongly.

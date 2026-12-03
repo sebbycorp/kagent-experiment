@@ -40,7 +40,8 @@ spec:
     ["sh", "-c", "setsid nohup PROGRAM ARGS >/dev/null 2>&1 &"].
 
     What is installed: lab-terminal (xterm), lab-browser (Chromium),
-    lab-files (file manager), xdotool, python3, git, curl. The desktop starts
+    lab-files (file manager), xdotool, and the usual command line: vim, nano,
+    git, gh, curl, wget, jq, rg, python3 with pip and venv, make. The desktop starts
     empty, with a bar at the bottom holding those three launchers. The display is :1
     and is 1280x800. Durable files live in /data/workspace.
 

@@ -29,8 +29,18 @@ RUN apt-get update \
         # Bridges the X clipboard to VNC's, so copy in the desktop reaches the
         # browser. x11vnc alone only carries the browser-to-desktop direction.
         autocutsel \
-        # General tools for work inside the sandbox
-        python3 python3-tk bash ca-certificates curl git procps iproute2 \
+        # Command-line tools for work inside the sandbox. The sandbox usually has
+        # no package mirror to install from later, so they are baked in.
+        #   editors and viewers
+        vim nano less \
+        #   fetching and GitHub: gh is the GitHub CLI
+        curl wget git gh openssh-client ca-certificates \
+        #   data and files
+        jq ripgrep tree file zip unzip \
+        #   languages and build basics
+        python3 python3-pip python3-venv python3-tk make \
+        #   shell and process tools
+        bash bash-completion procps htop iproute2 \
     && rm -rf /var/lib/apt/lists/*
 
 # Same UID as the kagent guest image, which is what the durable /data volume
