@@ -2,8 +2,9 @@
 
 Base: `kagent-dev/kagent` `main` at `a34958f3`. Full diff:
 [`patches/kagent-sandbox-desktop.patch`](../patches/kagent-sandbox-desktop.patch)
-(most of it UI, fixtures, generated code and `yarn.lock`). The patch is not
-committed or pushed anywhere; it exists only in this repository.
+(most of it UI, fixtures, generated code and `yarn.lock`). The same change is
+on the branch [`feat/sandbox-desktop-vnc`](https://github.com/sebbycorp/kagent/tree/feat/sandbox-desktop-vnc)
+of a fork (commit `0a501c0f`). No pull request has been opened against kagent.
 
 ## feat(sandbox): relay a sandbox desktop to the browser over WebSocket
 

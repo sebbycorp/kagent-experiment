@@ -135,8 +135,10 @@ is in **[docs/architecture.md](docs/architecture.md)**.
 | This repository | The desktop image, the `SandboxTemplate`, `EgressPolicy`, MCP server entry and agent, and the scripts |
 | Not changed | Substrate, the sandbox guest, CRDs, the database schema, Helm templates, nginx |
 
-The kagent changes are in [`patches/`](patches) against commit `a34958f3`; they
-are not committed or pushed to kagent anywhere.
+The kagent changes are on the branch
+[`feat/sandbox-desktop-vnc`](https://github.com/sebbycorp/kagent/tree/feat/sandbox-desktop-vnc)
+of a fork, as one signed-off commit on top of `a34958f3`, and as patches in
+[`patches/`](patches). No pull request has been opened against kagent.
 
 ## Documentation
 
