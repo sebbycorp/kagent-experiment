@@ -47,6 +47,21 @@ could not. In rough order of importance:
     tool would give agents eyes on the desktop without VNC at all, and is
     probably more useful to an agent than a relay.
 
+## For the agent and sharing features
+
+13. **A real control lease.** Who is driving should be state in the sandbox
+    service, with expiry, enforced where input is injected, instead of a marker
+    file and a wrapper script in the image.
+14. **A computer-use tool set.** `screenshot`, `click`, `type`, `scroll` and
+    `clipboard` as MCP tools would replace prompt instructions about xdotool,
+    cut the tool calls per action, and let the control lease be enforced
+    server-side.
+15. **Images for the Go ADK harness.** Either pass tool images to the model, or
+    change `read_sandbox_file`'s description, which says "images you can see"
+    on a harness where the model cannot.
+16. **A link between a session and its sandboxes**, so the chat panel does not
+    have to guess from the transcript.
+
 ## Open questions for maintainers
 
 - Is a human-interactive desktop in scope for standalone sandboxes, or should

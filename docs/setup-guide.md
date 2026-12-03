@@ -16,8 +16,24 @@ macOS (arm64) with Docker Desktop; the scripts are what produced the results in
 | Node + Corepack | 24+ | Only for UI work outside Docker; the image build brings its own |
 | make, git, python3 | any | |
 
-No model provider key is needed. The installer insists on one, so the scripts
-pass a placeholder; sandboxes never call a model.
+No model provider key is needed for the desktop itself. The installer insists
+on one, so the scripts pass a placeholder; sandboxes never call a model. Only
+Phase 6, the agent, needs a real key.
+
+## The short version
+
+```bash
+./scripts/01-cluster-and-install.sh     # Phase 1   about 15 minutes cold
+./scripts/02-port-forward.sh            # leave running in a second terminal
+./scripts/03-desktop-image.sh           # Phase 2
+./scripts/04-sandbox.sh                 # Phase 3
+./scripts/05-probe.sh                   # Phase 4
+open http://localhost:18080/sandboxes   # Phase 5
+OPENAI_API_KEY=... ./scripts/07-agent.sh  # Phase 6, optional
+./scripts/status.sh                     # any time: is everything working?
+```
+
+Each phase is explained below.
 
 ## Settings
 
@@ -208,12 +224,83 @@ This writes the key into the `kagent-openai` Secret, applies
 and asks the agent what is on the screen. Open the same sandbox's desktop in the
 UI to watch it work. Details: [agent-access.md](agent-access.md).
 
+### Give the desktop to an agent of your own
+
+There is nothing to attach. Any agent gets the desktop by having the sandbox
+tools, a harness that can see, and instructions. Sandboxes come from the one
+`desktop` SandboxTemplate, which every agent and person shares.
+
+```yaml
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: my-agent
+  namespace: kagent
+spec:
+  modelConfig:
+    name: default-model-config
+  systemPrompt: |
+    ...your agent's own instructions...
+    ...plus the desktop instructions from manifests/agent-desktop-operator.yaml...
+  tools:
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: kagent-api
+        tools: [list_sandboxes, create_sandbox, get_sandbox,
+                start_sandbox_process, get_sandbox_process, read_sandbox_outputs,
+                read_sandbox_file, write_sandbox_file]
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: my-agent
+  namespace: kagent
+spec:
+  template:
+    ref:
+      name: my-agent
+  harnessRef:
+    name: codex-default      # or claude-default; not kagent-default
+```
+
+A sandbox belongs to the person, not the agent: every agent you talk to sees the
+same sandboxes you do.
+
+## Where your files go
+
+| Save it in | After suspend and resume | After the sandbox is deleted or expires |
+| --- | --- | --- |
+| `/data/workspace` | Still there | Gone |
+| Anywhere else (`/tmp`, the home folder, Firefox's `~/Downloads`) | Gone | Gone |
+
+The Terminal and Files launchers open in `/data/workspace`. Firefox downloads to
+`~/Downloads`, which does not survive; move downloads into the workspace.
+Sandboxes made by `04-sandbox.sh` last 8 hours (`SANDBOX_TTL`), and kagent's
+maximum is 24. To keep a file, copy it out:
+
+```bash
+kagent sandbox download <id> /data/workspace/report.txt ./report.txt
+```
+
+## Is it working?
+
+```bash
+./scripts/status.sh
+```
+
+It checks, in order: pods, the template, the egress policy, the agent, the
+sandbox, the relay on both paths, the desktop's processes, GitHub egress, and
+who is driving. Every line should say `ok`.
+
 ## Iterating on kagent code
 
 ```bash
 ./scripts/06-redeploy.sh         # rebuild controller + UI, restart both
-# then restart ./scripts/02-port-forward.sh
 ```
+
+The port-forwards reconnect on their own a few seconds after a rollout. An open
+desktop drops and needs Reconnect.
 
 For UI-only work, `cd $KAGENT_REPO/ui && KAGENT_UI_DEV_CONTROLLER_URL=http://127.0.0.1:18083 yarn dev`
 proxies `/api` (including the WebSocket) to the port-forwarded controller.
@@ -226,11 +313,12 @@ proxies `/api` (including the WebSocket) to the port-forwarded controller.
 | Probe says `409` | Sandbox is suspended, still creating, or expired | `kagent sandbox get <id>`; resume or recreate |
 | Probe says `502`/`503` | Nothing is listening on 6080 | Run `start-desktop.sh` in the sandbox |
 | Probe says `404` | Not your sandbox (different `--user-id`) | Use the creating identity |
-| `connection refused` on 18080/18083 right after a rollout | The port-forward was bound to the old pod | Restart `02-port-forward.sh` |
+| `connection refused` on 18080/18083 right after a rollout | The port-forward is reconnecting to the new pod | Wait a few seconds; if it persists, restart `02-port-forward.sh` |
 | Firefox shows "Unable to connect" | The site is not in an `EgressPolicy` the template selects (the lab allows GitHub only) | Add the origin to `manifests/egresspolicy-github.yaml` or another policy |
 | The agent says input was not sent | A person is driving, or left the page without handing back | Switch to Watching, or `kagent sandbox exec <id> -- desktop-control agent` |
 | "Paste to desktop" does nothing | The browser is waiting on a clipboard permission prompt | Allow it, or deny it to get the text box |
 | The agent describes things that are not on screen | It runs on the `kagent` harness, which does not pass images to the model | Use `codex-default` or `claude-default` |
+| A file you saved is gone after resume | It was outside `/data/workspace` | Save there; see [Where your files go](#where-your-files-go) |
 | Desktop logs | | `kagent sandbox exec <id> -- sh -c 'tail /tmp/desktop/*.log'` |
 | Relay logs | | `kubectl -n kagent logs deploy/kagent-controller \| grep desktop` |
 

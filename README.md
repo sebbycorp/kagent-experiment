@@ -84,6 +84,9 @@ cd /path/to/kagent-experiment
 ./scripts/05-probe.sh
 open http://localhost:18080/sandboxes      # click "Open desktop"
 
+# Any time: check that everything is working
+./scripts/status.sh
+
 # 6. Optional: an agent that operates the desktop (needs a real model key)
 export OPENAI_API_KEY=...                  # never commit it
 ./scripts/07-agent.sh
