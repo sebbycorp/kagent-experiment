@@ -42,6 +42,8 @@ on 2026-12-03.
 | 33 | An agent can create a sandbox only it may use | `create_sandbox` with `private: true`: the sandbox belonged to the user and listed only that agent | Pass |
 | 34 | An agent on the identified connection can still do everything | `desktop-operator` on `kagent-api-agent` started the desktop, opened a page, took and read a screenshot | Pass |
 | 35 | The access option in the UI | Created a sandbox restricted to one agent from the dialog; the table showed "1 agent" | Pass |
+| 36 | The example agent YAML works | Applied `manifests/agent-example.yaml`, created a sandbox restricted to it with `--agent`, and the agent started the desktop and read the screen | Pass |
+| 37 | An agent can be made desktop-capable in the UI | Created an agent in the New agent form (`codex-default`, an existing desktop-capable template); it created and used its own private desktop | Pass |
 | 14 | Unit tests | `go test` for `sandboxdesktop`, `substrate`, `service/sandbox`, `api/...`; UI typecheck, lint, build, 1311 unit tests | Pass (see note) |
 
 Not verified:

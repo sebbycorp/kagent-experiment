@@ -144,6 +144,7 @@ are not committed or pushed to kagent anywhere.
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | The whole system: paths, what runs in the sandbox, storage, sharing, identity, design decisions |
 | [docs/setup-guide.md](docs/setup-guide.md) | Rebuild the lab from nothing, phase by phase, with troubleshooting |
+| [docs/how-to.md](docs/how-to.md) | Step by step: make an agent desktop-capable and give it a sandbox, in the UI, YAML or CLI |
 | [docs/agent-access.md](docs/agent-access.md) | How an agent uses the desktop; taking over; private and shared sandboxes |
 | [docs/security.md](docs/security.md) | Security review: what is open, accepted and mitigated |
 | [docs/findings.md](docs/findings.md) | What was tested and how, what was learned, known limitations |
@@ -153,7 +154,7 @@ are not committed or pushed to kagent anywhere.
 | Directory | Contents |
 | --- | --- |
 | [`desktop-image/`](desktop-image) | Dockerfile, start script, launchers and helpers for the desktop image |
-| [`manifests/`](manifests) | `SandboxTemplate`, `EgressPolicy`, the identified MCP server entry, the `desktop-operator` agent |
+| [`manifests/`](manifests) | `SandboxTemplate`, `EgressPolicy`, the identified MCP server entry, the `desktop-operator` agent, and an example agent to copy |
 | [`scripts/`](scripts) | Numbered scripts for each phase, a status check, and a raw WebSocket probe |
 | [`patches/`](patches) | The kagent changes, whole and split into controller and UI |
 

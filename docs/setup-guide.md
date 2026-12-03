@@ -235,6 +235,9 @@ UI to watch it work. Details: [agent-access.md](agent-access.md).
 
 ### Give the desktop to an agent of your own
 
+The step-by-step version, for the UI, YAML and CLI, is in [how-to.md](how-to.md).
+
+
 There is nothing to attach. Any agent gets the desktop by having the sandbox
 tools, a harness that can see, and instructions. Sandboxes come from the one
 `desktop` SandboxTemplate, which every agent and person shares.
