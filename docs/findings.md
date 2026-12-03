@@ -35,6 +35,7 @@ on 2026-12-03.
 | 24 | "Watching" sends no input and hands back | Switched to Watching, typed a command in the viewer; status was `agent` and the command's file was never created | Pass |
 | 25 | The agent is blocked while a person drives | Marked human control, asked the agent to type; xdotool exited 75, the agent reported it was waiting, no file was written | Pass |
 | 26 | Desktop panel inside an agent conversation | Opened a conversation, clicked the monitor icon; panel connected in Watching mode on the right sandbox | Pass |
+| 29 | The setup guide works from nothing | Deleted the cluster and ran scripts 01, 02, 03, 04, 05, 07 and `status.sh` in order with no manual steps; every status check passed and the agent read the screen correctly | Pass |
 | 14 | Unit tests | `go test` for `sandboxdesktop`, `substrate`, `service/sandbox`, `api/...`; UI typecheck, lint, build, 1311 unit tests | Pass (see note) |
 
 Not verified:
