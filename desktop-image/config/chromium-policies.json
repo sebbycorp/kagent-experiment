@@ -1,0 +1,13 @@
+{
+  "DefaultBrowserSettingEnabled": false,
+  "MetricsReportingEnabled": false,
+  "PromotionalTabsEnabled": false,
+  "BrowserSignin": 0,
+  "SyncDisabled": true,
+  "BackgroundModeEnabled": false,
+  "ComponentUpdatesEnabled": false,
+  "HomepageLocation": "about:blank",
+  "RestoreOnStartup": 1,
+  "DownloadDirectory": "/data/workspace/Downloads",
+  "PromptForDownloadLocation": false
+}

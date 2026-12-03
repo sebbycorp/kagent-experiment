@@ -78,7 +78,7 @@ What it does, using kagent's own Makefile:
    installs the CRDs, the PodCertificate controller, a development PostgreSQL,
    Substrate (`ate-system` namespace) and kagent (`kagent` namespace).
 4. **Raises sandbox memory to 2 GiB** (`config.sandboxes.memory`; the default 1 GiB
-   is tight for Firefox).
+   is tight for a browser).
 5. **Sets `config.sandboxes.guestImage`.** The chart ships it empty, and no
    SandboxTemplate can be prepared without it. The script reads the digest of
    the guest image it just pushed and runs `helm upgrade --reuse-values`.
@@ -113,7 +113,7 @@ The image (about 380 MB) contains:
 | --- | --- |
 | Display and remote access | Xvfb, x11vnc, websockify + noVNC |
 | Window manager and bar | fluxbox, tint2 (two panels: window list + clock, and centered launchers), hsetroot for the dark blue backdrop |
-| The three desktop apps | xterm (**Terminal**), Firefox ESR (**Browser**), pcmanfm (**Files**) |
+| The three desktop apps | xterm (**Terminal**), Chromium (**Browser**), pcmanfm (**Files**) |
 | For agents | scrot and a `desktop-screenshot` helper, xdotool, xclip and a `desktop-clipboard` helper |
 | Sharing with a person | `desktop-control` (who is driving) and an `xdotool` wrapper that enforces it; autocutsel so copying in the desktop reaches the browser |
 | General | Python 3 with Tk, git, curl |
@@ -137,7 +137,15 @@ The script also applies [`manifests/egresspolicy-github.yaml`](../manifests/egre
 which the template selects, so the sandbox can reach GitHub and nothing else.
 Remove `egressPolicyRefs` from the template for a sandbox with no network.
 
-![Firefox in the sandbox showing a GitHub repository](images/04-browser-github.png)
+![Chromium in the sandbox with two GitHub tabs](images/04-browser-github.png)
+
+**About the browser.** It is Chromium, not Google Chrome: Google does not ship
+Chrome for Linux on ARM, and a sandbox on an Apple Silicon machine is ARM.
+Always start it with `lab-browser [URL]`. The first call starts the browser; any
+later call opens its URL as a new tab in the same window and exits, so it never
+fails with "already running" and never starts a second browser. Its profile is
+on the durable volume (`/data/browser/profile`), so logins and history survive
+suspend and resume, and downloads go to `/data/workspace/Downloads`.
 
 `Ready` means Substrate booted the template once and took its golden snapshot.
 That took under a minute here.
@@ -198,7 +206,8 @@ Open <http://localhost:18080/sandboxes>.
   annotation `kagent.dev/desktop: "true"`. It runs `start-desktop.sh` through
   the process API, then connects noVNC. You do not need to have started the
   desktop yourself.
-- The viewer has a status tag, Reconnect, Disconnect and a fullscreen toggle.
+- The viewer has a status tag and a row of icon buttons: paste, copy, reconnect,
+  disconnect and fullscreen. Hover one for its name.
 - **Watching / I'm driving** decides who has the mouse and keyboard. Watching
   sends nothing from your side. I'm driving sends your input and blocks the
   agent's until you switch back, disconnect or leave the page.
@@ -272,10 +281,11 @@ same sandboxes you do.
 | Save it in | After suspend and resume | After the sandbox is deleted or expires |
 | --- | --- | --- |
 | `/data/workspace` | Still there | Gone |
-| Anywhere else (`/tmp`, the home folder, Firefox's `~/Downloads`) | Gone | Gone |
+| The browser's profile (`/data/browser/profile`): logins, history, bookmarks | Still there | Gone |
+| Anywhere else (`/tmp`, the home folder) | Gone | Gone |
 
-The Terminal and Files launchers open in `/data/workspace`. Firefox downloads to
-`~/Downloads`, which does not survive; move downloads into the workspace.
+The Terminal and Files launchers open in `/data/workspace`, and the browser
+downloads to `/data/workspace/Downloads`.
 Sandboxes made by `04-sandbox.sh` last 8 hours (`SANDBOX_TTL`), and kagent's
 maximum is 24. To keep a file, copy it out:
 
@@ -314,7 +324,7 @@ proxies `/api` (including the WebSocket) to the port-forwarded controller.
 | Probe says `502`/`503` | Nothing is listening on 6080 | Run `start-desktop.sh` in the sandbox |
 | Probe says `404` | Not your sandbox (different `--user-id`) | Use the creating identity |
 | `connection refused` on 18080/18083 right after a rollout | The port-forward is reconnecting to the new pod | Wait a few seconds; if it persists, restart `02-port-forward.sh` |
-| Firefox shows "Unable to connect" | The site is not in an `EgressPolicy` the template selects (the lab allows GitHub only) | Add the origin to `manifests/egresspolicy-github.yaml` or another policy |
+| The browser shows "This site can't be reached" | The site is not in an `EgressPolicy` the template selects (the lab allows GitHub only) | Add the origin to `manifests/egresspolicy-github.yaml` or another policy |
 | The agent says input was not sent | A person is driving, or left the page without handing back | Switch to Watching, or `kagent sandbox exec <id> -- desktop-control agent` |
 | "Paste to desktop" does nothing | The browser is waiting on a clipboard permission prompt | Allow it, or deny it to get the text box |
 | The agent describes things that are not on screen | It runs on the `kagent` harness, which does not pass images to the model | Use `codex-default` or `claude-default` |

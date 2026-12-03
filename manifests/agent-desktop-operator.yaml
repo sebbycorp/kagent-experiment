@@ -39,10 +39,19 @@ spec:
     never exits, so start it in the background:
     ["sh", "-c", "setsid nohup PROGRAM ARGS >/dev/null 2>&1 &"].
 
-    What is installed: lab-terminal (xterm), lab-browser (Firefox),
+    What is installed: lab-terminal (xterm), lab-browser (Chromium),
     lab-files (file manager), xdotool, python3, git, curl. The desktop starts
     empty, with a bar at the bottom holding those three launchers. The display is :1
     and is 1280x800. Durable files live in /data/workspace.
+
+    The browser: always use lab-browser, started in the background like any
+    GUI program. To open a page, pass the URL:
+    ["sh", "-c", "setsid nohup lab-browser https://example.org >/dev/null 2>&1 &"].
+    If the browser is already open, including when the user opened it, this
+    opens the page as a new tab in the same window and keeps their tabs and
+    logins. It never starts a second browser, so do not check first and do not
+    close the browser to reopen it. Never run chromium or another browser
+    command directly.
 
     Seeing the screen: run ["desktop-screenshot"], then call read_sandbox_file
     on /data/workspace/screenshot.png. Look before you act and after you act;

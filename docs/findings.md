@@ -22,11 +22,13 @@ on 2026-12-03.
 | 12 | Keyboard input reaches the sandbox | Typed `echo ... > /data/workspace/from-browser.txt` in the browser, read the file back with `kagent sandbox exec` | Pass |
 | 13 | The session outlives the router's 60 s request timeout | Left the viewer open; still `Connected` and updating after about 110 s | Pass |
 | 15 | Files, Browser and Terminal launch from the bar | Clicked each launcher through the kagent UI in Chromium; screenshot shows all three windows | Pass |
-| 16 | Firefox runs under gVisor with its own sandbox enabled | Started `firefox-esr` with no `MOZ_DISABLE_*` flags; window rendered, no warning banner | Pass |
+| 16 | Chromium runs under gVisor | Started through `lab-browser` (with `--no-sandbox`); GitHub rendered with a trusted certificate. Firefox ESR was used first and also ran, with its own sandbox enabled | Pass |
+| 27 | Opening a page when the browser is already open | Started the browser, then ran `lab-browser URL` again: exit 0, one window, two tabs. Repeated through the agent: it reported one window and two tabs, and a window count in the sandbox agreed | Pass |
+| 28 | The browser profile survives suspend and resume | Suspended and resumed a sandbox; the stale profile lock was cleared and Chromium started on the same profile with its history file present | Pass |
 | 17 | An agent can act on the desktop | `desktop-operator` opened a terminal and typed a command with xdotool; the file it wrote was read back with `kagent sandbox exec` | Pass |
 | 18 | An agent can see the desktop | Asked for the bar's clock text and window titles, which only the screenshot contains. Codex harness: all correct. `kagent` harness: invented | Pass on Codex only |
 | 19 | Agent and person share one sandbox | The agent found and used the sandbox created by the CLI user, and its windows appeared in the browser viewer | Pass |
-| 20 | GitHub is reachable, other sites are not | `curl` in the sandbox: github.com 200, api.github.com 200, example.com fails. Firefox rendered a GitHub repository page fully styled | Pass |
+| 20 | GitHub is reachable, other sites are not | `curl` in the sandbox: github.com 200, api.github.com 200, example.com fails. The browser rendered a GitHub repository page fully styled | Pass |
 | 21 | Paste from my computer into the desktop | Clicked Paste to desktop in the UI; `desktop-clipboard get` in the sandbox returned the text | Pass |
 | 22 | Copy from the desktop to my computer | `desktop-clipboard set` in the sandbox; the browser's clipboard then held the text and the Copy button enabled | Pass |
 | 23 | "I'm driving" marks human control | Opened the desktop page; `desktop-control status` printed `human` | Pass |
@@ -122,11 +124,30 @@ redirected.
 
 ### The egress gateway works for a real browser
 
-Sandbox egress goes through a TLS-intercepting gateway. Firefox ignores the
-`SSL_CERT_FILE`-style variables kagent sets, so the image installs kagent's
-trust bundle (`/run/kagent/egress/trust-bundle.pem`) through a Firefox policy.
+Sandbox egress goes through a TLS-intercepting gateway. Browsers ignore the
+`SSL_CERT_FILE`-style variables kagent sets. Chromium trusts certificates in the
+user's NSS database, so `lab-browser` imports kagent's trust bundle
+(`/run/kagent/egress/trust-bundle.pem`) with `certutil` before the first start.
+(Firefox needed a policy file instead; both worked.)
 With that and an `EgressPolicy`, GitHub loads normally. A page needs its asset
 hosts too: `github.com` alone would render unstyled.
+
+### A launcher must be safe to run twice
+
+The first browser launcher passed Firefox `--no-remote`, which forces a new
+instance. With the browser already open, an agent asked to "open a new page"
+ran the launcher again and got "Firefox is already running". The launcher is
+now the one way to reach the browser, and a second call hands its URL to the
+running instance. Chromium does this by default when the profile directory
+matches. Because the profile is on the durable volume, the launcher also clears
+the profile lock that a suspend leaves behind, or Chromium would refuse the
+profile as in use.
+
+### Chrome is not available on ARM Linux
+
+Google Chrome has no Linux ARM build, so on an Apple Silicon host the browser
+is Chromium. Its own sandbox does not start under gVisor as an unprivileged
+user, so it runs with `--no-sandbox`; the kagent sandbox is the isolation.
 
 ### The golden snapshot is not a problem for a desktop
 
@@ -166,6 +187,7 @@ and was not.
 | One relay hop per viewer through the controller | Simple and keeps the controller as broker | Fine for a few sessions; for many, relay from a gateway instead of the API server |
 | No session metrics, tracing or audit log | The handler deliberately skips the request span (sessions are long) | Log open/close with user, sandbox and byte counts |
 | Egress is GitHub only | Lab choice. Everything else is blocked (verified) | Add origins to an `EgressPolicy` the template selects |
+| The browser runs with `--no-sandbox` | Chromium's sandbox needs kernel features gVisor does not give an unprivileged process | Acceptable inside a sandbox whose job is isolation; revisit on the microVM class |
 | Agents on the `kagent` harness cannot see the screen | That harness withholds tool images from the model | Use Codex or Claude harnesses; or pass images to the model in the Go ADK; or add OCR to the image for a text-only view |
 | The take-over lock is cooperative | A marker file plus an `xdotool` wrapper in the image. The wrapper refuses chained subcommands, script files and stdin while a person drives (an earlier version checked only the first word and could be bypassed with `search ... type`). It still is not a security boundary: everything in the sandbox runs as one user, so a process can call `/usr/bin/xdotool` or remove the marker. kagent knows nothing about it | A real control lease in the sandbox service, enforced where input is injected |
 | A closed tab can strand the lock | Hand-back runs on disconnect, dropped connection and page leave, but not when the tab is killed | A heartbeat with expiry on the marker |

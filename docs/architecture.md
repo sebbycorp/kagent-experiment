@@ -129,7 +129,7 @@ sequenceDiagram
     C-->>A: the person's READY desktop sandbox
     A->>C: start_sandbox_process [sh -c "setsid nohup lab-browser ... &"]
     C->>G: StartProcess
-    G->>X: Firefox window appears
+    G->>X: browser window appears, or a new tab if it is open
     A->>C: start_sandbox_process [desktop-screenshot]
     G->>X: scrot captures the screen to /data/workspace/screenshot.png
     A->>C: read_sandbox_file screenshot.png
@@ -159,7 +159,7 @@ nothing else.
 
 ```mermaid
 flowchart LR
-    FF["Firefox / curl / git<br/>in the sandbox"] -- "HTTPS" --> EG["Substrate egress gateway<br/>terminates TLS, checks policy"]
+    FF["Chromium / curl / git<br/>in the sandbox"] -- "HTTPS" --> EG["Substrate egress gateway<br/>terminates TLS, checks policy"]
     EG -- "allowed: github.com,<br/>*.githubassets.com, ..." --> GH["GitHub"]
     EG -. "anything else: refused" .-> XX["other sites"]
 ```
@@ -167,8 +167,8 @@ flowchart LR
 The gateway intercepts TLS, so clients must trust its certificate authority.
 kagent mounts that trust bundle at `/run/kagent/egress/trust-bundle.pem` and
 points the usual environment variables at it, which covers `curl` and `git`.
-Firefox ignores those variables, so the image installs the bundle through a
-Firefox policy file.
+Chromium ignores those variables and trusts the user's NSS database instead,
+so the browser launcher imports the bundle with `certutil` before first start.
 
 ## Inside the sandbox
 
@@ -193,7 +193,7 @@ flowchart TB
 
         subgraph Apps["Started by a click or by the agent"]
             T["Terminal (xterm)"]
-            BW["Browser (Firefox)"]
+            BW["Browser (Chromium)"]
             FM["Files (pcmanfm)"]
         end
 
@@ -219,9 +219,11 @@ flowchart TB
 | --- | --- | --- |
 | `/data/workspace` (the durable volume) | Yes (tested) | No |
 | `/tmp`, including the desktop's logs and the control marker | No (tested) | No |
-| `/home/nonroot`, including Firefox's profile and `~/Downloads` | No by design: it is part of the image (not tested for this folder) | No |
+| `/data/browser/profile` (the browser's logins, history, bookmarks) | Yes (tested) | No |
+| `/home/nonroot` | No by design: it is part of the image (not tested for this folder) | No |
 
-The Terminal and Files launchers open in `/data/workspace`. Resume starts a fresh
+The Terminal and Files launchers open in `/data/workspace`, and the browser
+downloads to `/data/workspace/Downloads`. Resume starts a fresh
 guest, so the desktop's processes are gone too; the UI starts them again when
 the desktop is opened. To keep a file beyond the sandbox, copy it out with
 `kagent sandbox download`.

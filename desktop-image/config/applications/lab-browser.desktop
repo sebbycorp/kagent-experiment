@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
 Name=Browser
-Icon=firefox-esr
+Icon=chromium
 Exec=lab-browser
 Terminal=false

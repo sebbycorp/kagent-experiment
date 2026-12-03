@@ -4,9 +4,9 @@ A working lab that adds a browser-accessible desktop to kagent **standalone
 sandboxes**: create a sandbox in the kagent UI, click **Open desktop**, and use
 a GUI running inside the sandbox through noVNC.
 
-![The kagent UI showing a sandbox desktop with a terminal, a file manager and Firefox open](docs/images/03-desktop-apps.png)
+![An agent conversation in kagent with the sandbox desktop beside it, showing Chromium on GitHub](docs/images/05-chat-panel.png)
 
-The desktop has three things on its bottom bar: **Files**, **Browser** (Firefox)
+The desktop has three things on its bottom bar: **Files**, **Browser** (Chromium)
 and **Terminal**. An **agent can use the same desktop**: it sees it through
 screenshots and drives it with synthetic mouse and keyboard input, while a
 person watches in the browser. See [Agents on the desktop](docs/agent-access.md).
@@ -15,8 +15,6 @@ The desktop also opens **inside an agent conversation**, beside the chat. There
 you can watch, take the mouse and keyboard ("I'm driving", which blocks the
 agent's input until you hand back), and copy and paste between your computer and
 the desktop.
-
-![An agent conversation with the sandbox desktop beside it](docs/images/05-chat-panel.png)
 
 **Status: works end to end on Kind, lab quality.** Verified on 2026-12-03
 against kagent `main` at `a34958f3` (v1.0.0-rc3-97) and Substrate

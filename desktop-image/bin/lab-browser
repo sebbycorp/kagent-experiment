@@ -1,3 +1,52 @@
 #!/bin/sh
-# Browser launcher. Firefox keeps its own sandbox on; that works under gVisor.
-exec firefox-esr --no-remote "$@"
+# Browser launcher (Chromium).
+#
+#   lab-browser [URL...]
+#
+# Safe to run any number of times. The first call starts the browser; a later
+# call hands its URLs to the running browser, which opens them as new tabs, and
+# then exits 0. It never starts a second browser.
+#
+# The profile lives on the durable volume, so logins, history and downloads
+# survive suspend and resume. They are gone when the sandbox is deleted.
+export DISPLAY="${DISPLAY:-:1}"
+profile=/data/browser/profile
+downloads=/data/workspace/Downloads
+bundle=/run/kagent/egress/trust-bundle.pem
+
+mkdir -p "$profile" "$downloads"
+
+if ! pgrep -x chromium >/dev/null 2>&1; then
+  # Nothing is running, so a lock in the profile is left over from before a
+  # suspend. Chromium would otherwise refuse the profile as "in use".
+  rm -f "$profile"/Singleton*
+
+  # Sandbox egress goes through a gateway that re-signs TLS. Chromium trusts
+  # certificates in the user's NSS database, which is rebuilt here because the
+  # home folder does not survive a resume.
+  if [ -r "$bundle" ]; then
+    db="sql:$HOME/.pki/nssdb"
+    mkdir -p "$HOME/.pki/nssdb"
+    [ -f "$HOME/.pki/nssdb/cert9.db" ] || certutil -d "$db" -N --empty-password >/dev/null 2>&1
+    tmp="$(mktemp -d)"
+    awk -v dir="$tmp" '/BEGIN CERTIFICATE/{n++} {print > (dir "/ca-" n ".pem")}' "$bundle"
+    for cert in "$tmp"/ca-*.pem; do
+      certutil -d "$db" -A -t "C,," -n "kagent-egress-$(basename "$cert" .pem)" -i "$cert" >/dev/null 2>&1 || true
+    done
+    rm -rf "$tmp"
+  fi
+fi
+
+# --no-sandbox: Chromium's own sandbox needs kernel features gVisor does not
+# offer to an unprivileged process. The kagent sandbox is the isolation here.
+exec chromium \
+  --user-data-dir="$profile" \
+  --no-sandbox \
+  --test-type \
+  --no-first-run \
+  --no-default-browser-check \
+  --password-store=basic \
+  --disable-dev-shm-usage \
+  --disable-gpu \
+  --window-size=1180,700 \
+  "$@"

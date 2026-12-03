@@ -1488,13 +1488,13 @@ index 00000000..5b75492f
 +}
 diff --git a/ui/src/components/sandbox-desktop/ConversationDesktopPanel.tsx b/ui/src/components/sandbox-desktop/ConversationDesktopPanel.tsx
 new file mode 100644
-index 00000000..d2194f66
+index 00000000..5da65733
 --- /dev/null
 +++ b/ui/src/components/sandbox-desktop/ConversationDesktopPanel.tsx
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,180 @@
 +import { useMemo, useState } from "react";
 +import { Alert, Button, Select, Tooltip, Typography } from "antd";
-+import { ExternalLink, X } from "lucide-react";
++import { ExternalLink, Monitor, X } from "lucide-react";
 +import { useTheme } from "@emotion/react";
 +import { Link } from "react-router-dom";
 +import { isMockMode, sandboxLabel, type ConversationMessage } from "@/api";
@@ -1617,6 +1617,7 @@ index 00000000..d2194f66
 +      }}
 +    >
 +      <div css={{ display: "flex", alignItems: "center", gap: theme.space(2) }}>
++        <Monitor size={16} aria-hidden css={{ flexShrink: 0, color: theme.color.textMuted }} />
 +        <Text strong css={{ flexShrink: 0 }}>
 +          Desktop
 +        </Text>
@@ -1642,9 +1643,16 @@ index 00000000..d2194f66
 +              rel="noreferrer"
 +              aria-label="Open the full desktop page in a new tab"
 +              data-testid="conversation-desktop-full"
-+              css={{ display: "inline-flex", color: theme.color.textMuted }}
++              css={{ display: "inline-flex", flexShrink: 0 }}
 +            >
-+              <ExternalLink size={16} aria-hidden />
++              {/* Not focusable itself: the link around it is the control. */}
++              <Button
++                type="text"
++                size="small"
++                tabIndex={-1}
++                icon={<ExternalLink size={16} aria-hidden />}
++                css={iconControlStyles(theme)}
++              />
 +            </Link>
 +          </Tooltip>
 +        ) : null}
@@ -1827,15 +1835,17 @@ index 00000000..a832b613
 +});
 diff --git a/ui/src/components/sandbox-desktop/DesktopSession.tsx b/ui/src/components/sandbox-desktop/DesktopSession.tsx
 new file mode 100644
-index 00000000..bd8a7dc2
+index 00000000..5cbf8595
 --- /dev/null
 +++ b/ui/src/components/sandbox-desktop/DesktopSession.tsx
-@@ -0,0 +1,509 @@
+@@ -0,0 +1,577 @@
 +import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
++import type { ReactNode } from "react";
 +import { Alert, Button, Input, Modal, Segmented, Space, Spin, Tag, Tooltip } from "antd";
-+import { ClipboardCopy, ClipboardPaste, Maximize, Minimize, RotateCw, Unplug } from "lucide-react";
++import { ClipboardCopy, ClipboardPaste, Eye, Maximize2, Minimize2, MousePointer2, RotateCw, Unplug } from "lucide-react";
 +import { useTheme } from "@emotion/react";
 +import { apiClient, sandboxDesktopUrl, type DesktopControlOwner } from "@/api";
++import { iconControlStyles } from "@/components/agent/controlStyles";
 +import { copyText } from "@/components/common/copyText";
 +import { readClipboardText } from "@/components/common/readClipboardText";
 +import { statusAfter, type DesktopStatus, type ViewerEvent } from "./desktopStatus";
@@ -1865,6 +1875,64 @@ index 00000000..bd8a7dc2
 +  "Sent to the desktop's clipboard. Press Ctrl+V inside the desktop to paste it (Shift+Insert in the terminal).";
 +/** How long a confirmation stays up. Long enough to read the key to press. */
 +const NOTICE_MS = 8_000;
++
++const MODE_ICON: Record<DesktopMode, ReactNode> = {
++  watching: <Eye size={14} aria-hidden />,
++  driving: <MousePointer2 size={14} aria-hidden />,
++};
++/** Sits the icon on the label's baseline; an inline svg otherwise rides a few pixels high. */
++const MODE_ICON_BOX = { display: "inline-flex", verticalAlign: "-2px" } as const;
++
++/**
++ * One icon action in the toolbar.
++ *
++ * The idiom the conversation page's gutter uses for Share and Details — a small
++ * `type="text"` button, a 16px lucide icon, `iconControlStyles`, a tooltip — so the
++ * desktop's controls are the same controls as the ones a few pixels from them.
++ *
++ * The tooltip carries the action's name, since there is no visible label, and when
++ * the action is disabled it says why. The name is also the accessible label.
++ */
++function ToolbarAction({
++  label,
++  title,
++  icon,
++  onClick,
++  disabled = false,
++  pressed,
++  testId,
++  getPopupContainer,
++}: {
++  label: string;
++  title: string;
++  icon: ReactNode;
++  onClick: () => void;
++  disabled?: boolean;
++  pressed?: boolean;
++  testId: string;
++  getPopupContainer: () => HTMLElement;
++}) {
++  const theme = useTheme();
++  return (
++    <Tooltip title={title} getPopupContainer={getPopupContainer}>
++      <Button
++        type="text"
++        size="small"
++        icon={icon}
++        onClick={onClick}
++        disabled={disabled}
++        aria-label={label}
++        aria-pressed={pressed}
++        data-testid={testId}
++        css={{
++          ...iconControlStyles(theme),
++          // Unmistakably off: the muted colour above is also what "available" looks like.
++          "&&:disabled": { opacity: 0.35 },
++        }}
++      />
++    </Tooltip>
++  );
++}
 +
 +function messageOf(cause: unknown): string {
 +  return cause instanceof Error ? cause.message : String(cause);
@@ -2098,17 +2166,19 @@ index 00000000..bd8a7dc2
 +        "&:fullscreen": { height: "100vh", padding: theme.space(3), background: theme.color.bg },
 +      }}
 +    >
++      {/* One row, and it stays one: status and who is driving at the leading edge,
++          the actions as quiet icons at the trailing one. Words on five buttons were
++          what made this wrap to three rows in the conversation's side panel. */}
 +      <div
 +        css={{
 +          display: "flex",
 +          alignItems: "center",
 +          justifyContent: "space-between",
-+          // Wraps: in the conversation's side panel this row has half a window.
-+          flexWrap: "wrap",
 +          gap: theme.space(2),
++          minWidth: 0,
 +        }}
 +      >
-+        <Space size={8} wrap>
++        <div css={{ display: "flex", alignItems: "center", gap: theme.space(2), minWidth: 0 }}>
 +          <Tag
 +            color={tag.color}
 +            data-testid="sandbox-desktop-status"
@@ -2116,7 +2186,7 @@ index 00000000..bd8a7dc2
 +            // Announced, because the phases change with nobody touching the page.
 +            role="status"
 +            aria-live="polite"
-+            css={{ marginInlineEnd: 0 }}
++            css={{ marginInlineEnd: 0, flexShrink: 0 }}
 +          >
 +            {tag.label}
 +          </Tag>
@@ -2125,83 +2195,78 @@ index 00000000..bd8a7dc2
 +            aria-label="Who is driving the desktop"
 +            data-testid="sandbox-desktop-mode"
 +            value={mode}
-+            options={DESKTOP_MODES.map(({ value, label }) => ({ value, label }))}
++            options={DESKTOP_MODES.map(({ value, label }) => ({
++              value,
++              label,
++              icon: <span css={MODE_ICON_BOX}>{MODE_ICON[value]}</span>,
++            }))}
 +            onChange={changeMode}
++            css={{ flexShrink: 0 }}
 +          />
-+        </Space>
-+        <Space size={6} wrap>
-+          <Tooltip
-+            getPopupContainer={popupContainer}
++        </div>
++        <div css={{ display: "flex", alignItems: "center", gap: theme.space(1), flexShrink: 0 }}>
++          <ToolbarAction
++            label="Paste to desktop"
 +            title={
 +              !connected
-+                ? "Connect to the desktop first."
++                ? "Paste to desktop: connect to the desktop first"
 +                : mode === "watching"
-+                  ? "Switch to “I'm driving” to send text to the desktop."
-+                  : "Send your clipboard's text to the desktop's clipboard"
++                  ? "Paste to desktop: switch to “I'm driving” first"
++                  : "Paste to desktop: send your clipboard's text to the desktop's clipboard"
 +            }
-+          >
-+            <Button
-+              size="small"
-+              icon={<ClipboardPaste size={14} aria-hidden />}
-+              onClick={() => void pasteToDesktop()}
-+              disabled={!connected || mode === "watching"}
-+              data-testid="sandbox-desktop-paste"
-+            >
-+              Paste to desktop
-+            </Button>
-+          </Tooltip>
-+          <Tooltip
++            icon={<ClipboardPaste size={16} aria-hidden />}
++            onClick={() => void pasteToDesktop()}
++            disabled={!connected || mode === "watching"}
++            testId="sandbox-desktop-paste"
 +            getPopupContainer={popupContainer}
++          />
++          <ToolbarAction
++            label="Copy from desktop"
 +            title={
 +              fromDesktop === undefined
-+                ? "Nothing has been copied inside the desktop yet."
-+                : `Copy to your clipboard: ${clipboardPreview(fromDesktop)}`
++                ? "Copy from desktop: nothing has been copied inside the desktop yet"
++                : `Copy from desktop: ${clipboardPreview(fromDesktop)}`
 +            }
-+          >
-+            <Button
-+              size="small"
-+              icon={<ClipboardCopy size={14} aria-hidden />}
-+              onClick={() => void copyFromDesktop()}
-+              disabled={fromDesktop === undefined}
-+              data-testid="sandbox-desktop-copy"
-+            >
-+              Copy from desktop
-+            </Button>
-+          </Tooltip>
-+          <Button
-+            size="small"
-+            icon={<RotateCw size={14} aria-hidden />}
++            icon={<ClipboardCopy size={16} aria-hidden />}
++            onClick={() => void copyFromDesktop()}
++            disabled={fromDesktop === undefined}
++            testId="sandbox-desktop-copy"
++            getPopupContainer={popupContainer}
++          />
++          <span aria-hidden css={{ width: 1, height: 16, background: theme.color.border, marginInline: theme.space(1) }} />
++          <ToolbarAction
++            label="Reconnect"
++            title={status.phase === "starting" ? "Reconnect: the desktop is already starting" : "Reconnect"}
++            icon={<RotateCw size={16} aria-hidden />}
 +            onClick={reconnect}
 +            disabled={status.phase === "starting"}
-+            data-testid="sandbox-desktop-reconnect"
-+          >
-+            Reconnect
-+          </Button>
-+          <Button
-+            size="small"
-+            icon={<Unplug size={14} aria-hidden />}
++            testId="sandbox-desktop-reconnect"
++            getPopupContainer={popupContainer}
++          />
++          <ToolbarAction
++            label="Disconnect"
++            title={live ? "Disconnect" : "Disconnect: not connected"}
++            icon={<Unplug size={16} aria-hidden />}
 +            onClick={disconnect}
 +            disabled={!live}
-+            data-testid="sandbox-desktop-disconnect"
-+          >
-+            Disconnect
-+          </Button>
-+          <Tooltip getPopupContainer={popupContainer} title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}>
-+            <Button
-+              size="small"
-+              icon={isFullscreen ? <Minimize size={14} aria-hidden /> : <Maximize size={14} aria-hidden />}
-+              onClick={toggleFullscreen}
-+              aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-+              aria-pressed={isFullscreen}
-+              data-testid="sandbox-desktop-fullscreen"
-+            />
-+          </Tooltip>
-+        </Space>
++            testId="sandbox-desktop-disconnect"
++            getPopupContainer={popupContainer}
++          />
++          <ToolbarAction
++            label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
++            title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
++            icon={isFullscreen ? <Minimize2 size={16} aria-hidden /> : <Maximize2 size={16} aria-hidden />}
++            onClick={toggleFullscreen}
++            pressed={isFullscreen}
++            testId="sandbox-desktop-fullscreen"
++            getPopupContainer={popupContainer}
++          />
++        </div>
 +      </div>
 +
-+      {/* One line, always there, so the row above does not move when it changes. */}
++      {/* One quiet line, always there, so nothing below moves when it changes. */}
 +      <div
-+        css={{ color: theme.color.textMuted, fontSize: 12, minHeight: 18 }}
++        css={{ color: theme.color.textMuted, fontSize: 12, lineHeight: "16px", minHeight: 16 }}
 +        data-testid="sandbox-desktop-hint"
 +        role="status"
 +        aria-live="polite"
@@ -2244,8 +2309,19 @@ index 00000000..bd8a7dc2
 +          minHeight: 0,
 +          border: `1px solid ${theme.color.border}`,
 +          borderRadius: theme.radius.md,
-+          background: "#000",
++          // The page's own raised surface rather than black: the remote screen rarely
++          // has this box's proportions, and black around it read as a broken picture.
++          background: theme.color.bgElevated,
 +          overflow: "hidden",
++          /*
++           * The screen sits at the top, not in the middle.
++           *
++           * noVNC centres its canvas with an inline `margin: auto` inside a flex box,
++           * which in a box taller than the screen — the conversation's side panel —
++           * puts a dead band above the picture and pushes it away from the controls.
++           * Inline, so only `!important` reaches it. Still centred side to side.
++           */
++          "& canvas": { margin: "0 auto auto !important" },
 +        }}
 +      >
 +        {live ? (
@@ -2268,7 +2344,7 @@ index 00000000..bd8a7dc2
 +              display: "flex",
 +              alignItems: "center",
 +              justifyContent: "center",
-+              color: "rgba(255, 255, 255, 0.72)",
++              color: theme.color.textMuted,
 +              // Lets a click through to the canvas while the handshake finishes.
 +              pointerEvents: "none",
 +            }}

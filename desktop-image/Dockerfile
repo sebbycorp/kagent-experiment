@@ -19,7 +19,9 @@ RUN apt-get update \
         # without one it opens an error dialog at start.
         fluxbox hsetroot x11-apps x11-utils xauth fonts-dejavu-core \
         # The three things on the desktop: terminal, browser, file manager
-        xterm firefox-esr pcmanfm \
+        xterm chromium pcmanfm \
+        # certutil, so the browser can be told to trust kagent's egress gateway
+        libnss3-tools \
         # Panel with one-click launchers for them, and the icons it shows
         tint2 adwaita-icon-theme \
         # For an agent driving the desktop: screenshots, synthetic input, clipboard
@@ -43,7 +45,7 @@ COPY config/fluxbox-init /home/nonroot/.fluxbox/init
 COPY config/fluxbox-menu /home/nonroot/.fluxbox/menu
 COPY config/fluxbox-overlay /home/nonroot/.fluxbox/overlay
 COPY config/applications/ /usr/share/applications/
-COPY config/firefox-policies.json /usr/lib/firefox-esr/distribution/policies.json
+COPY config/chromium-policies.json /etc/chromium/policies/managed/lab.json
 COPY bin/ /usr/local/bin/
 RUN chmod 0755 /usr/local/bin/start-desktop.sh /usr/local/bin/lab-* /usr/local/bin/desktop-* /usr/local/bin/xdotool \
     && chown -R 65532:65532 /home/nonroot

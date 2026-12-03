@@ -21,7 +21,7 @@ make kagent-cli-deploy KIND_CLUSTER_NAME="$KIND_CLUSTER_NAME" KIND_KUBECONFIG="$
 step "Enable sandboxes: pin the locally built guest image by digest"
 # The chart ships with config.sandboxes.guestImage empty, and a SandboxTemplate
 # cannot be prepared without it. Only a registry can give the digest.
-# Sandboxes also get 2 GiB instead of the default 1, so Firefox has room.
+# Sandboxes also get 2 GiB instead of the default 1, so the browser has room.
 version="$(git describe --tags --always 2>/dev/null | grep v || echo "v0.0.0-$(git rev-parse --short HEAD)")"
 guest_digest="$(docker buildx imagetools inspect "localhost:5001/kagent-dev/kagent/sandbox-guest:${version}" | awk '/^Digest:/{print $2}')"
 helm --kube-context "$KUBE_CONTEXT" -n kagent upgrade kagent "dist/kagent-${version}.tgz" --reuse-values \
