@@ -1,70 +1,166 @@
-# kagent sandbox desktop (VNC in the browser) — lab
+# kagent sandbox desktop — lab
 
-A working lab that adds a browser-accessible desktop to kagent **standalone
-sandboxes**: create a sandbox in the kagent UI, click **Open desktop**, and use
-a GUI running inside the sandbox through noVNC.
+A working lab that gives kagent **standalone sandboxes** a graphical desktop that
+a person and an AI agent can share. You open the desktop in the kagent UI, beside
+your conversation with an agent; the agent sees the same screen and can drive
+it; and you decide who has the mouse.
 
 ![An agent conversation in kagent with the sandbox desktop beside it, showing Chromium on GitHub](docs/images/05-chat-panel.png)
 
-The desktop has three things on its bottom bar: **Files**, **Browser** (Chromium)
-and **Terminal**. An **agent can use the same desktop**: it sees it through
-screenshots and drives it with synthetic mouse and keyboard input, while a
-person watches in the browser. See [Agents on the desktop](docs/agent-access.md).
+**Status: works end to end on Kind, lab quality.** Rebuilt from nothing and
+verified on 2026-12-03 against kagent `main` at `a34958f3` (v1.0.0-rc3-97) and
+Substrate v1.1.0-alpha1, on an arm64 Mac with the gVisor sandbox class. See
+[what was verified](docs/findings.md#what-was-verified) and the
+[security review](docs/security.md) before using it for anything real.
 
-The desktop also opens **inside an agent conversation**, beside the chat. There
-you can watch, take the mouse and keyboard ("I'm driving", which blocks the
-agent's input until you hand back), and copy and paste between your computer and
-the desktop.
+## What it does
 
-Each sandbox is either **shared with all your agents** or **restricted to the
-agents you choose** (or to none, which keeps it to yourself). You can always use
-your own sandbox. See [Private and shared sandboxes](docs/agent-access.md#private-and-shared-sandboxes).
-
-**Status: works end to end on Kind, lab quality.** Verified on 2026-12-03
-against kagent `main` at `a34958f3` (v1.0.0-rc3-97) and Substrate
-v1.1.0-alpha1, on an arm64 Mac with the gVisor sandbox class. See
-[what was verified](docs/findings.md#what-was-verified).
-
-## How it works, in one paragraph
-
-Nothing can reach a sandbox port directly; the kagent controller is the broker.
-The controller gets a new endpoint, `GET /api/sandboxes/{id}/vnc`, which
-authorizes the caller exactly like the existing process API, opens an HTTP
-`CONNECT` tunnel through the Substrate router to port 6080 in the sandbox, and
-relays the browser's WebSocket over it. Inside the sandbox, `websockify` bridges
-that WebSocket to `x11vnc`, which exports an `Xvfb` display. The router's
-CONNECT listener already existed for exactly this purpose, so **Substrate, the
-sandbox guest, the CRDs, the protobuf API and the nginx config are unchanged.**
-
-```
-Browser (noVNC) ──ws──▶ UI nginx ──ws──▶ kagent controller ──CONNECT/mTLS──▶ Substrate router
-                                                                                   │
-                         Xvfb ◀── x11vnc ◀──tcp:5900── websockify ◀──ws:6080──── sandbox
-```
-
-Details and the reasoning behind each choice: [docs/architecture.md](docs/architecture.md).
-
-## What is in this repository
-
-| Path | What |
+| Capability | In short |
 | --- | --- |
-| [`docs/architecture.md`](docs/architecture.md) | The data path, sequence diagram, and design decisions |
-| [`docs/setup-guide.md`](docs/setup-guide.md) | Recreate the lab from nothing, step by step |
-| [`docs/agent-access.md`](docs/agent-access.md) | How an agent sees and drives the desktop, and which harness can |
-| [`docs/findings.md`](docs/findings.md) | What was verified, what was learned, known limitations |
-| [`docs/security.md`](docs/security.md) | Security review: what is open, accepted and mitigated |
-| [`docs/kagent-changes.md`](docs/kagent-changes.md) | PR-style description of the controller and UI changes |
-| [`docs/upstreaming.md`](docs/upstreaming.md) | What it would take to land this in kagent |
-| [`patches/`](patches) | The kagent changes as patches against `a34958f3` |
-| [`desktop-image/`](desktop-image) | Dockerfile and start script for the desktop tools image |
-| [`manifests/`](manifests) | The desktop `SandboxTemplate`, the GitHub `EgressPolicy`, and the `desktop-operator` agent |
-| [`scripts/`](scripts) | Numbered scripts for each phase, and a raw WebSocket probe |
+| **Desktop in the browser** | A Linux desktop inside the sandbox, shown in the kagent UI through noVNC. Files, Browser (Chromium) and Terminal on the bottom bar |
+| **Desktop in the chat** | The same desktop opens in a side panel beside any agent conversation |
+| **Agent access** | An agent sees the screen through screenshots and acts with synthetic mouse and keyboard input, using kagent's existing sandbox tools |
+| **Take over and hand back** | "Watching" or "I'm driving": while you drive, the agent's input is refused and it is told to wait |
+| **Copy and paste** | Text clipboard between your computer and the desktop, both ways; the agent can read and set it too |
+| **Private or shared** | Each sandbox is shared with all your agents, or restricted to the agents you choose (or none) |
+| **Controlled network** | No outbound access by default; the lab allows GitHub only |
+| **Tools included** | vim, nano, git, `gh`, curl, wget, jq, ripgrep, Python with pip and venv, make |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph You["Your computer"]
+        BR["Browser<br/>kagent UI + noVNC"]
+    end
+
+    subgraph K["kagent"]
+        UI["UI<br/>nginx"]
+        CT["Controller<br/>API, MCP tools,<br/>desktop relay"]
+        AG["Agent"]
+    end
+
+    subgraph ATE["Substrate"]
+        RT["Router"]
+        EG["Egress gateway"]
+    end
+
+    subgraph SB["Sandbox (gVisor)"]
+        GU["kagent guest<br/>:80"]
+        WS["websockify<br/>:6080"]
+        DE["Desktop<br/>Xvfb + apps"]
+    end
+
+    GH["github.com"]
+
+    BR -- "1 watch and drive<br/>(WebSocket)" --> UI --> CT
+    CT -- "CONNECT tunnel" --> RT --> WS --> DE
+    AG -- "2 see and act<br/>(MCP tools)" --> CT
+    CT -- "gRPC" --> RT --> GU --> DE
+    DE -- "3 browse<br/>(allowed sites)" --> EG --> GH
+```
+
+Nothing reaches a sandbox port directly. There are three paths, and each one
+goes through a component that already enforces kagent's rules.
+
+### 1. The viewing path: a person watches and drives
+
+The browser opens a WebSocket to a new controller endpoint,
+`GET /api/sandboxes/{id}/vnc`. The controller checks that the sandbox is yours,
+ready and unexpired, exactly as it does for running a command. It then opens an
+HTTP `CONNECT` tunnel through the Substrate router to port 6080 in the sandbox
+and relays the WebSocket over it. Inside, `websockify` bridges to `x11vnc`,
+which exports an `Xvfb` display.
+
+The router already had a listener for reaching a non-default sandbox port, and
+the controller already held credentials for it, so **Substrate and the sandbox
+guest are unchanged**. The caller's credentials are stripped before anything
+reaches the sandbox, and requests from another site are refused.
+
+### 2. The tool path: an agent sees and acts
+
+The agent does not use VNC. It uses the sandbox tools kagent already exposes to
+agents: it runs `desktop-screenshot` and reads the image back to see, and runs
+`xdotool` to click and type. Both attach to the same display the person is
+watching, so each sees what the other does.
+
+Two details decide whether this works:
+
+- **The harness.** The model only receives screenshots on harnesses that pass
+  tool images to it (Codex, Claude). On the default `kagent` harness the agent
+  can act but cannot see, and will make up what is on screen.
+- **Identity.** The controller has to know *which agent* is calling to apply a
+  sandbox's access list. For calls to the controller, the egress gateway
+  replaces an agent's `Authorization` header with that agent's signed token; the
+  controller verifies it and resolves the conversation, the Agent, and the
+  person it acts for. Agents that use sandboxes are bound to an MCP server entry
+  that sends that header.
+
+### 3. The egress path: the sandbox reaches the internet
+
+A sandbox has no outbound network by default. The desktop template selects one
+`EgressPolicy`, so programs inside reach GitHub and nothing else. The gateway
+intercepts TLS, so the browser is told to trust kagent's egress certificate.
+
+### Inside the sandbox
+
+kagent replaces the image's entrypoint with its own guest, so a sandbox boots
+with one process. The desktop is a set of ordinary processes started on demand
+by one idempotent script: `Xvfb`, a window manager, the bar, `x11vnc`, a
+clipboard bridge and `websockify`. The UI runs that script whenever a desktop is
+opened, which is also how it comes back after a suspend.
+
+Files under `/data/workspace` and the browser's profile survive suspend and
+resume. Everything is gone when the sandbox is deleted or expires.
+
+### Sharing one desktop
+
+| Mechanism | How it works | Strength |
+| --- | --- | --- |
+| **Who is driving** | The viewer goes view-only or not, and marks the sandbox; a wrapper around `xdotool` refuses the agent's input while a person drives | A convention inside the image, not a kagent permission |
+| **Clipboard** | noVNC and `x11vnc` carry text in; `autocutsel` bridges text out | Plain text; shared with the agent |
+| **Which sandbox the chat shows** | The panel finds sandbox IDs in the conversation, else your newest desktop sandbox, with a picker | A guess; kagent has no such link |
+| **Which agents may use a sandbox** | An access list stored on the sandbox and enforced in the sandbox service | Enforced by the controller, for identified agents |
+
+The full picture, with sequence diagrams and the reasoning behind each choice,
+is in **[docs/architecture.md](docs/architecture.md)**.
+
+## What was changed, and where
+
+| Where | Change |
+| --- | --- |
+| kagent controller | The desktop relay endpoint; a tunnel dialer for the router; agent access on sandboxes; agents identified on the sandbox tools |
+| kagent UI | A Sandboxes page; the desktop viewer; the chat side panel; the agent access option |
+| kagent API | One new message and two fields for sandbox agent access (additive) |
+| This repository | The desktop image, the `SandboxTemplate`, `EgressPolicy`, MCP server entry and agent, and the scripts |
+| Not changed | Substrate, the sandbox guest, CRDs, the database schema, Helm templates, nginx |
+
+The kagent changes are in [`patches/`](patches) against commit `a34958f3`; they
+are not committed or pushed to kagent anywhere.
+
+## Documentation
+
+| Document | What it covers |
+| --- | --- |
+| [docs/architecture.md](docs/architecture.md) | The whole system: paths, what runs in the sandbox, storage, sharing, identity, design decisions |
+| [docs/setup-guide.md](docs/setup-guide.md) | Rebuild the lab from nothing, phase by phase, with troubleshooting |
+| [docs/agent-access.md](docs/agent-access.md) | How an agent uses the desktop; taking over; private and shared sandboxes |
+| [docs/security.md](docs/security.md) | Security review: what is open, accepted and mitigated |
+| [docs/findings.md](docs/findings.md) | What was tested and how, what was learned, known limitations |
+| [docs/kagent-changes.md](docs/kagent-changes.md) | PR-style description of the kagent changes |
+| [docs/upstreaming.md](docs/upstreaming.md) | What a real kagent contribution would still need |
+
+| Directory | Contents |
+| --- | --- |
+| [`desktop-image/`](desktop-image) | Dockerfile, start script, launchers and helpers for the desktop image |
+| [`manifests/`](manifests) | `SandboxTemplate`, `EgressPolicy`, the identified MCP server entry, the `desktop-operator` agent |
+| [`scripts/`](scripts) | Numbered scripts for each phase, a status check, and a raw WebSocket probe |
+| [`patches/`](patches) | The kagent changes, whole and split into controller and UI |
 
 ## Quick start
 
-Needs Docker (about 8 GB free memory), kind 0.33+, kubectl, helm, Go 1.27+,
-make, and Node 24+ with Corepack. Full walkthrough in the
-[setup guide](docs/setup-guide.md).
+Needs Docker (about 8 GB free memory), kind 0.33+, kubectl, helm, Go 1.27+ and
+make. Full walkthrough in the [setup guide](docs/setup-guide.md).
 
 ```bash
 # 1. kagent at the tested commit, with the patch applied
@@ -87,34 +183,33 @@ cd /path/to/kagent-experiment
 ./scripts/05-probe.sh
 open http://localhost:18080/sandboxes      # click "Open desktop"
 
-# Any time: check that everything is working
-./scripts/status.sh
-
 # 6. Optional: an agent that operates the desktop (needs a real model key)
 export OPENAI_API_KEY=...                  # never commit it
 ./scripts/07-agent.sh
+
+# Any time: check that everything is working
+./scripts/status.sh
 ```
 
 ## Known limitations (short version)
 
-- **No VNC password and the lab runs kagent in `insecure` auth mode.** Access
-  control is the controller's sandbox ownership check, nothing more.
-- **Suspend/resume stops the desktop.** `/data` survives; processes and `/tmp` do
-  not. The UI restarts the desktop when the page is opened again.
-- **Bearer-token deployments cannot authenticate the WebSocket** (browsers cannot
-  set headers on one). Cookie/proxy auth works.
-- **The CONNECT port (8444) is derived from the router URL**, not configured.
-- **Fixed 1280x800 screen**, scaled in the browser; no clipboard or audio.
-- **The browser reaches GitHub only.** Sandboxes have no egress by default; the
-  lab attaches an `EgressPolicy` for GitHub. Every other site fails to load.
+- **The lab runs kagent with authentication off**, and VNC has no password.
+  Access control is the controller's sandbox ownership check, nothing more.
 - **Agent access needs the agent to be identified.** It applies to agents bound
-  to the `kagent-api-agent` MCP server. With kagent's authentication off, an
-  agent bound to the stock `kagent-api` is seen as you and sees every sandbox.
-- **The take-over lock is cooperative.** It blocks the agent's `xdotool`; it is
-  not a kagent permission, and closing the browser tab while driving leaves the
-  agent locked out until someone hands back.
+  to the `kagent-api-agent` MCP server. With authentication off, an agent bound
+  to the stock `kagent-api` is seen as you and sees every sandbox.
+- **The take-over lock is cooperative.** It blocks the agent's normal input
+  tool; it is not a kagent permission, and closing the browser tab while driving
+  leaves the agent locked out until someone hands back.
 - **An agent on the default `kagent` harness cannot see screenshots** and will
   invent what is on screen. Use the Codex or Claude harness.
+- **The browser reaches GitHub only**, and runs with its own sandbox off.
+- **Suspend and resume stop the desktop.** `/data` survives; processes do not.
+  The UI restarts the desktop when it is opened again.
+- **Bearer-token deployments cannot authenticate the desktop WebSocket**
+  (browsers cannot set headers on one). Cookie or proxy authentication works.
+- **Fixed 1280x800 screen**, scaled in the browser; text-only clipboard; no audio.
+- **Agent access is fixed at creation**; there is no way to change it later.
 
-The full list, with what each one would take to fix, is in
+The full list, with what each would take to fix, is in
 [docs/findings.md](docs/findings.md#known-limitations).
