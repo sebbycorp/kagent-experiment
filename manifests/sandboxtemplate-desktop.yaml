@@ -12,7 +12,7 @@ metadata:
     kagent.dev/desktop: "true"
 spec:
   workload:
-    image: localhost:5001/kagent-lab/sandbox-desktop@sha256:781737451af13111dcdb792a7169a9272633a6cd621c3278435ad02e8a4255da
+    image: localhost:5001/kagent-lab/sandbox-desktop@sha256:c7fba4acafdf2ce17394b6c84ec9493879abe9b1c7f9720d70faa386cd51af02
   env:
     - name: LANG
       value: C.UTF-8
@@ -21,3 +21,7 @@ spec:
       name: kagent-default
     snapshotPolicy:
       location: s3://ate-snapshots/kagent
+  # Lab only: lets the desktop's browser (and git, curl) reach GitHub.
+  # Remove this block for a sandbox with no outbound network.
+  egressPolicyRefs:
+    - name: github

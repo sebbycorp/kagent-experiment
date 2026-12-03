@@ -57,6 +57,11 @@ spawn tint2-launchers tint2 -c /etc/xdg/tint2/tint2rc-launchers
 spawn x11vnc x11vnc -display "$DISPLAY" -rfbport "$VNC_PORT" -localhost -forever -shared -nopw -quiet
 wait_for "x11vnc" "listening $VNC_PORT"
 
+# Clipboard out of the desktop: VNC reads the X cut buffer, and applications
+# use the CLIPBOARD and PRIMARY selections. autocutsel keeps them in step.
+spawn autocutsel-clipboard autocutsel -selection CLIPBOARD
+spawn autocutsel-primary autocutsel -selection PRIMARY
+
 spawn websockify websockify --web /usr/share/novnc "0.0.0.0:$WEB_PORT" "127.0.0.1:$VNC_PORT"
 wait_for "websockify" "listening $WEB_PORT"
 

@@ -1,0 +1,20 @@
+#!/bin/sh
+# Read or set the desktop clipboard (the one Ctrl+C / Ctrl+V use).
+#   desktop-clipboard get            print the clipboard text
+#   desktop-clipboard set TEXT...    put TEXT on the clipboard
+#   echo text | desktop-clipboard set
+export DISPLAY="${DISPLAY:-:1}"
+case "${1:-}" in
+  get) xclip -selection clipboard -o 2>/dev/null || true ;;
+  set)
+    shift
+    # xclip stays running to serve the selection. Detach its output, or the
+    # process that ran this never sees the stream close.
+    if [ "$#" -gt 0 ]; then
+      printf '%s' "$*" | xclip -selection clipboard -i >/dev/null 2>&1
+    else
+      xclip -selection clipboard -i >/dev/null 2>&1
+    fi
+    ;;
+  *) echo "usage: desktop-clipboard get | set [TEXT]" >&2; exit 2 ;;
+esac

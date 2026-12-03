@@ -11,6 +11,13 @@ and **Terminal**. An **agent can use the same desktop**: it sees it through
 screenshots and drives it with synthetic mouse and keyboard input, while a
 person watches in the browser. See [Agents on the desktop](docs/agent-access.md).
 
+The desktop also opens **inside an agent conversation**, beside the chat. There
+you can watch, take the mouse and keyboard ("I'm driving", which blocks the
+agent's input until you hand back), and copy and paste between your computer and
+the desktop.
+
+![An agent conversation with the sandbox desktop beside it](docs/images/05-chat-panel.png)
+
 **Status: works end to end on Kind, lab quality.** Verified on 2026-12-03
 against kagent `main` at `a34958f3` (v1.0.0-rc3-97) and Substrate
 v1.1.0-alpha1, on an arm64 Mac with the gVisor sandbox class. See
@@ -47,7 +54,7 @@ Details and the reasoning behind each choice: [docs/architecture.md](docs/archit
 | [`docs/upstreaming.md`](docs/upstreaming.md) | What it would take to land this in kagent |
 | [`patches/`](patches) | The kagent changes as patches against `a34958f3` |
 | [`desktop-image/`](desktop-image) | Dockerfile and start script for the desktop tools image |
-| [`manifests/`](manifests) | The desktop `SandboxTemplate` and the `desktop-operator` agent |
+| [`manifests/`](manifests) | The desktop `SandboxTemplate`, the GitHub `EgressPolicy`, and the `desktop-operator` agent |
 | [`scripts/`](scripts) | Numbered scripts for each phase, and a raw WebSocket probe |
 
 ## Quick start
@@ -92,8 +99,11 @@ export OPENAI_API_KEY=...                  # never commit it
   set headers on one). Cookie/proxy auth works.
 - **The CONNECT port (8444) is derived from the router URL**, not configured.
 - **Fixed 1280x800 screen**, scaled in the browser; no clipboard or audio.
-- **The browser has no internet.** Sandboxes have no egress by default; Firefox
-  runs but only reaches what an `EgressPolicy` allows.
+- **The browser reaches GitHub only.** Sandboxes have no egress by default; the
+  lab attaches an `EgressPolicy` for GitHub. Every other site fails to load.
+- **The take-over lock is cooperative.** It blocks the agent's `xdotool`; it is
+  not a kagent permission, and closing the browser tab while driving leaves the
+  agent locked out until someone hands back.
 - **An agent on the default `kagent` harness cannot see screenshots** and will
   invent what is on screen. Use the Codex or Claude harness.
 

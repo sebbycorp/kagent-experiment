@@ -98,7 +98,8 @@ The image (about 380 MB) contains:
 | Display and remote access | Xvfb, x11vnc, websockify + noVNC |
 | Window manager and bar | fluxbox, tint2 (two panels: window list + clock, and centered launchers), hsetroot for the dark blue backdrop |
 | The three desktop apps | xterm (**Terminal**), Firefox ESR (**Browser**), pcmanfm (**Files**) |
-| For agents | scrot and a `desktop-screenshot` helper, xdotool |
+| For agents | scrot and a `desktop-screenshot` helper, xdotool, xclip and a `desktop-clipboard` helper |
+| Sharing with a person | `desktop-control` (who is driving) and an `xdotool` wrapper that enforces it; autocutsel so copying in the desktop reaches the browser |
 | General | Python 3 with Tk, git, curl |
 
 The desktop starts empty. The three launchers sit in the middle of the bottom
@@ -115,6 +116,12 @@ Rules the image follows, because of how kagent runs it:
 - **It runs as UID 65532**, the same as kagent's guest image.
 - **Nothing durable outside `/data`.** `/data` is mounted over at runtime; the
   desktop keeps its PID files and logs in `/tmp/desktop`.
+
+The script also applies [`manifests/egresspolicy-github.yaml`](../manifests/egresspolicy-github.yaml),
+which the template selects, so the sandbox can reach GitHub and nothing else.
+Remove `egressPolicyRefs` from the template for a sandbox with no network.
+
+![Firefox in the sandbox showing a GitHub repository](images/04-browser-github.png)
 
 `Ready` means Substrate booted the template once and took its golden snapshot.
 That took under a minute here.
@@ -176,6 +183,16 @@ Open <http://localhost:18080/sandboxes>.
   the process API, then connects noVNC. You do not need to have started the
   desktop yourself.
 - The viewer has a status tag, Reconnect, Disconnect and a fullscreen toggle.
+- **Watching / I'm driving** decides who has the mouse and keyboard. Watching
+  sends nothing from your side. I'm driving sends your input and blocks the
+  agent's until you switch back, disconnect or leave the page.
+- **Paste to desktop** sends your clipboard's text to the desktop's clipboard;
+  press Ctrl+V there (Shift+Insert in the terminal). **Copy from desktop** brings
+  back whatever was last copied inside it. The browser may ask for clipboard
+  permission the first time; if it refuses, a text box appears instead.
+- In an agent conversation, the monitor icon beside the chat opens the same
+  desktop in a side panel. It picks the sandbox the conversation mentions, or
+  your newest desktop sandbox, and has a picker to change it.
 
 ![Sandboxes list](images/01-sandboxes-page.png)
 
@@ -210,7 +227,9 @@ proxies `/api` (including the WebSocket) to the port-forwarded controller.
 | Probe says `502`/`503` | Nothing is listening on 6080 | Run `start-desktop.sh` in the sandbox |
 | Probe says `404` | Not your sandbox (different `--user-id`) | Use the creating identity |
 | `connection refused` on 18080/18083 right after a rollout | The port-forward was bound to the old pod | Restart `02-port-forward.sh` |
-| Firefox shows "Unable to connect" | The sandbox has no egress | Attach an `EgressPolicy` to the template (`spec.egressPolicyRefs`) |
+| Firefox shows "Unable to connect" | The site is not in an `EgressPolicy` the template selects (the lab allows GitHub only) | Add the origin to `manifests/egresspolicy-github.yaml` or another policy |
+| The agent says input was not sent | A person is driving, or left the page without handing back | Switch to Watching, or `kagent sandbox exec <id> -- desktop-control agent` |
+| "Paste to desktop" does nothing | The browser is waiting on a clipboard permission prompt | Allow it, or deny it to get the text box |
 | The agent describes things that are not on screen | It runs on the `kagent` harness, which does not pass images to the model | Use `codex-default` or `claude-default` |
 | Desktop logs | | `kagent sandbox exec <id> -- sh -c 'tail /tmp/desktop/*.log'` |
 | Relay logs | | `kubectl -n kagent logs deploy/kagent-controller \| grep desktop` |

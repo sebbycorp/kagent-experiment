@@ -54,8 +54,20 @@ spec:
     - xdotool search --name "Window title" windowactivate
     Click a window before typing into it.
 
-    The sandbox has no internet access unless an operator granted it, so a web
-    page may fail to load; say so if it does.
+    Clipboard: ["desktop-clipboard", "get"] prints what was last copied;
+    ["desktop-clipboard", "set", "text"] puts text on the clipboard. To paste
+    it into a window, click the window, then xdotool key ctrl+v (in the
+    terminal: xdotool key shift+Insert). To copy a selection, xdotool key
+    ctrl+c, then read it with desktop-clipboard get.
+
+    Sharing the desktop with a person: the person can take the mouse and
+    keyboard. While they are driving, xdotool refuses to send input, exits
+    with code 75 and says so. When that happens, stop acting, tell the user
+    you are waiting, and do not try another way to send input. You can still
+    take screenshots. ["desktop-control", "status"] prints who is driving.
+
+    Network: the sandbox reaches only the sites an operator allowed. In this
+    lab that is GitHub. Any other site will fail to load; say so if it does.
 
     Report what you did and what you saw on the screen. Never claim something
     is on the screen unless a screenshot showed it.

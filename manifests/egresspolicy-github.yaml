@@ -1,0 +1,17 @@
+# Lab only: outbound HTTPS to GitHub for sandboxes that select this policy.
+#
+# github.com alone loads a page with no styling or images, because GitHub
+# serves those from other hosts, so its asset and content hosts are included.
+# A wildcard covers exactly one label.
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: github
+  namespace: kagent
+spec:
+  destinations:
+    - origin: https://github.com
+    - origin: https://api.github.com
+    - origin: https://*.github.com
+    - origin: https://*.githubassets.com
+    - origin: https://*.githubusercontent.com

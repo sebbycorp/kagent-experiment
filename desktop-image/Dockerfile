@@ -22,8 +22,11 @@ RUN apt-get update \
         xterm firefox-esr pcmanfm \
         # Panel with one-click launchers for them, and the icons it shows
         tint2 adwaita-icon-theme \
-        # For an agent driving the desktop: screenshots and synthetic input
-        scrot xdotool \
+        # For an agent driving the desktop: screenshots, synthetic input, clipboard
+        scrot xdotool xclip \
+        # Bridges the X clipboard to VNC's, so copy in the desktop reaches the
+        # browser. x11vnc alone only carries the browser-to-desktop direction.
+        autocutsel \
         # General tools for work inside the sandbox
         python3 python3-tk bash ca-certificates curl git procps iproute2 \
     && rm -rf /var/lib/apt/lists/*
@@ -42,7 +45,7 @@ COPY config/fluxbox-overlay /home/nonroot/.fluxbox/overlay
 COPY config/applications/ /usr/share/applications/
 COPY config/firefox-policies.json /usr/lib/firefox-esr/distribution/policies.json
 COPY bin/ /usr/local/bin/
-RUN chmod 0755 /usr/local/bin/start-desktop.sh /usr/local/bin/lab-* /usr/local/bin/desktop-screenshot \
+RUN chmod 0755 /usr/local/bin/start-desktop.sh /usr/local/bin/lab-* /usr/local/bin/desktop-* /usr/local/bin/xdotool \
     && chown -R 65532:65532 /home/nonroot
 
 ENV HOME=/home/nonroot \

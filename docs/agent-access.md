@@ -32,6 +32,46 @@ Both the agent's processes and the person's VNC session attach to the same X
 display, so the person watches the agent's windows appear and can take over the
 mouse at any time.
 
+## Taking over, and handing back
+
+You and the agent share one screen, so only one of you should hold the mouse.
+
+| Mode in the viewer | Your input | The agent's input |
+| --- | --- | --- |
+| **Watching** | Not sent | Allowed |
+| **I'm driving** | Sent | Refused: `xdotool` exits 75 with a message telling the agent to stop and wait |
+
+The viewer runs `desktop-control human` or `desktop-control agent` in the
+sandbox when you switch, and hands back when you disconnect or leave. The agent
+can still take screenshots while you drive, so you can ask it what it sees. To
+ask the agent to take over, switch to Watching and tell it what to do.
+
+Verified: with a person driving, the agent tried to type, was refused, wrote
+nothing, and replied that it was waiting for control.
+
+This is a convention enforced inside the image, not a kagent permission. See the
+limitations in [findings.md](findings.md#known-limitations).
+
+## Copy and paste
+
+- **You to the desktop:** Paste to desktop, then Ctrl+V inside it.
+- **The desktop to you:** copy inside it; the text arrives in your clipboard, and
+  Copy from desktop fetches it again.
+- **The agent:** `desktop-clipboard get` and `desktop-clipboard set TEXT`, plus
+  Ctrl+C / Ctrl+V keystrokes through xdotool. So "copy the URL from the browser
+  and paste it into the terminal" is something you can ask for, and anything you
+  paste to the desktop is something the agent can read.
+
+The agent using the clipboard helpers was not exercised in a conversation; the
+helpers themselves were tested directly.
+
+## In the chat
+
+The monitor icon beside a conversation opens the desktop in a side panel, in
+Watching mode. It shows the sandbox the conversation mentions, or your newest
+desktop sandbox, with a picker to switch. Shared conversations do not get the
+panel: a share link grants no sandbox access.
+
 ## Ownership: whose sandbox is it?
 
 A sandbox belongs to one identity. An agent calling the sandbox tools acts as
@@ -64,8 +104,8 @@ desktop open in another tab.
 
 ## Limits
 
-- **No internet in the sandbox**, so the agent cannot browse the web until an
-  `EgressPolicy` is attached to the template.
+- **GitHub only.** The lab's `EgressPolicy` allows GitHub; every other site is
+  blocked for the agent and for you.
 - **Slow.** Every look is a process start, a screenshot and a file read; every
   click is another process start. Fine for a demo, not for fluent control.
 - **Coordinates, not elements.** xdotool clicks pixels. The agent has to look

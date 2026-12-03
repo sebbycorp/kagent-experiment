@@ -26,6 +26,13 @@ on 2026-12-03.
 | 17 | An agent can act on the desktop | `desktop-operator` opened a terminal and typed a command with xdotool; the file it wrote was read back with `kagent sandbox exec` | Pass |
 | 18 | An agent can see the desktop | Asked for the bar's clock text and window titles, which only the screenshot contains. Codex harness: all correct. `kagent` harness: invented | Pass on Codex only |
 | 19 | Agent and person share one sandbox | The agent found and used the sandbox created by the CLI user, and its windows appeared in the browser viewer | Pass |
+| 20 | GitHub is reachable, other sites are not | `curl` in the sandbox: github.com 200, api.github.com 200, example.com fails. Firefox rendered a GitHub repository page fully styled | Pass |
+| 21 | Paste from my computer into the desktop | Clicked Paste to desktop in the UI; `desktop-clipboard get` in the sandbox returned the text | Pass |
+| 22 | Copy from the desktop to my computer | `desktop-clipboard set` in the sandbox; the browser's clipboard then held the text and the Copy button enabled | Pass |
+| 23 | "I'm driving" marks human control | Opened the desktop page; `desktop-control status` printed `human` | Pass |
+| 24 | "Watching" sends no input and hands back | Switched to Watching, typed a command in the viewer; status was `agent` and the command's file was never created | Pass |
+| 25 | The agent is blocked while a person drives | Marked human control, asked the agent to type; xdotool exited 75, the agent reported it was waiting, no file was written | Pass |
+| 26 | Desktop panel inside an agent conversation | Opened a conversation, clicked the monitor icon; panel connected in Watching mode on the right sandbox | Pass |
 | 14 | Unit tests | `go test` for `sandboxdesktop`, `substrate`, `service/sandbox`, `api/...`; UI typecheck, lint, build, 1311 unit tests | Pass (see note) |
 
 Not verified:
@@ -35,7 +42,10 @@ Not verified:
 - **Any auth mode other than `insecure`.** The handler uses the same
   authenticator as `/mcp`, but trusted-proxy and OIDC were not exercised.
 - **amd64, and the microVM sandbox class.**
-- **Loading a web page in Firefox.** The sandbox has no egress (`curl https://example.com` fails), so only the browser itself was verified.
+- **Signing in to GitHub or cloning over HTTPS from the desktop.** Only anonymous page loads and `curl` were tested.
+- **The clipboard fallback text box, fullscreen dialogs, and the narrow-screen layout of the chat panel** (unit-tested or CSS only, not exercised live).
+- **Non-text clipboard content, and text outside Latin-1.** VNC's basic clipboard is Latin-1.
+- **The transcript scan against a long real conversation.** The panel chose the right sandbox in the cases tried; with one desktop sandbox it cannot choose wrongly.
 - **The Claude harness** as a desktop operator, and any long multi-step agent task.
 - **Mouse input** beyond clicking to focus the terminal.
 - **Multiple controller replicas, router restarts, actor moving between workers.**
@@ -100,6 +110,24 @@ The agent then answered a question about the screen confidently and wrongly (it
 reported a clock reading and window titles that were not there). Switching the
 same agent to the `codex-default` harness made it read the screen correctly.
 
+### x11vnc carries the clipboard one way
+
+Pasting from the browser into the desktop worked with x11vnc alone. Copying
+inside the desktop did not reach the browser: applications put text on the X
+`CLIPBOARD` selection, and VNC reads the X cut buffer. Running `autocutsel` for
+both `CLIPBOARD` and `PRIMARY` bridges them. A related trap: `xclip -i` stays
+alive to serve the selection and keeps its caller's output stream open, so a
+`kagent sandbox exec` that runs it never returns unless xclip's output is
+redirected.
+
+### The egress gateway works for a real browser
+
+Sandbox egress goes through a TLS-intercepting gateway. Firefox ignores the
+`SSL_CERT_FILE`-style variables kagent sets, so the image installs kagent's
+trust bundle (`/run/kagent/egress/trust-bundle.pem`) through a Firefox policy.
+With that and an `EgressPolicy`, GitHub loads normally. A page needs its asset
+hosts too: `github.com` alone would render unstyled.
+
 ### The golden snapshot is not a problem for a desktop
 
 kagent snapshots the template with only its guest running, and the desktop is
@@ -137,7 +165,11 @@ and was not.
 | No clipboard sync, no audio, no file drag-and-drop | Not built | noVNC has clipboard events; files can use the existing upload API |
 | One relay hop per viewer through the controller | Simple and keeps the controller as broker | Fine for a few sessions; for many, relay from a gateway instead of the API server |
 | No session metrics, tracing or audit log | The handler deliberately skips the request span (sessions are long) | Log open/close with user, sandbox and byte counts |
-| No sandbox egress | kagent default. Firefox starts but cannot reach the internet (verified: `curl` fails). The image already tells Firefox to trust kagent's egress CA, but that path is untested | Attach an `EgressPolicy` via `spec.egressPolicyRefs` and test |
+| Egress is GitHub only | Lab choice. Everything else is blocked (verified) | Add origins to an `EgressPolicy` the template selects |
 | Agents on the `kagent` harness cannot see the screen | That harness withholds tool images from the model | Use Codex or Claude harnesses; or pass images to the model in the Go ADK; or add OCR to the image for a text-only view |
+| The take-over lock is cooperative | A marker file plus an `xdotool` wrapper in the image. It stops the agent's normal input path, not a determined process, and kagent knows nothing about it | A real control lease in the sandbox service, enforced where input is injected |
+| A closed tab can strand the lock | Hand-back runs on disconnect, dropped connection and page leave, but not when the tab is killed | A heartbeat with expiry on the marker |
+| The chat-to-sandbox link is a guess | The panel scans the conversation for sandbox IDs and falls back to the newest desktop sandbox | A first-class association between a session and the sandboxes it uses |
+| Every conversation page polls the sandbox list | Needed to enable the Desktop button when a sandbox appears | Push or on-demand refresh |
 | Agent input is blind coordinates | xdotool clicks pixels; nothing confirms a click landed except the next screenshot | A purpose-built computer-use tool set (screenshot, click, type, scroll) exposed over MCP |
 | Software rendering only | No GPU in the sandbox | Out of scope |

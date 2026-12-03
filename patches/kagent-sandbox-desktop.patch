@@ -694,18 +694,18 @@ index afa33e94..1b1077f6 100644
      "@types/react-dom": "^19.3.0",
      "@vitejs/plugin-react": "^6.3.0",
 diff --git a/ui/src/api/client.ts b/ui/src/api/client.ts
-index 46d0ebaf..4d47db54 100644
+index 46d0ebaf..ade5190f 100644
 --- a/ui/src/api/client.ts
 +++ b/ui/src/api/client.ts
 @@ -47,6 +47,7 @@ import type {
  } from "./domain/agentTemplates";
  import type { EgressPolicy, EgressPolicyResource } from "./domain/egressPolicies";
  import type { SandboxTemplate } from "./domain/sandboxTemplates";
-+import type { Sandbox } from "./domain/sandboxes";
++import type { DesktopControlOwner, Sandbox } from "./domain/sandboxes";
  import type {
    SubstrateActorPageInput,
    SubstrateWorkerPageInput,
-@@ -202,6 +203,17 @@ export interface EgressPoliciesApi {
+@@ -202,6 +203,19 @@ export interface EgressPoliciesApi {
    sandboxTemplates(namespace?: string, options?: ReadOptions): Promise<SandboxTemplate[]>;
  }
  
@@ -718,12 +718,14 @@ index 46d0ebaf..4d47db54 100644
 +  remove(id: string): Promise<void>;
 +  /** Resolves once the desktop is listening; rejects if its start script fails. */
 +  startDesktop(id: string, options?: ReadOptions): Promise<void>;
++  /** Blocks the agent's input (`human`) or hands the desktop back to it (`agent`). */
++  setDesktopControl(id: string, owner: DesktopControlOwner, options?: ReadOptions): Promise<void>;
 +}
 +
  export interface AgentInstancesApi {
    list(
      options?: ReadOptions & {
-@@ -294,6 +306,7 @@ export interface KagentApiClient {
+@@ -294,6 +308,7 @@ export interface KagentApiClient {
    agentInstances: AgentInstancesApi;
    agentBuildingBlocks: AgentBuildingBlocksApi;
    egressPolicies: EgressPoliciesApi;
@@ -731,7 +733,7 @@ index 46d0ebaf..4d47db54 100644
  }
  
  export function createApiClient(): KagentApiClient {
-@@ -378,6 +391,18 @@ export function createApiClient(): KagentApiClient {
+@@ -378,6 +393,20 @@ export function createApiClient(): KagentApiClient {
          invoke("sandboxTemplates.list", { namespace }, options).then(sortedByRef),
      },
  
@@ -745,6 +747,8 @@ index 46d0ebaf..4d47db54 100644
 +      create: (input) => invoke("sandboxes.create", input),
 +      remove: (id) => invoke("sandboxes.delete", { id }),
 +      startDesktop: (id, options) => invoke("sandboxes.startDesktop", { id }, options),
++      setDesktopControl: (id, owner, options) =>
++        invoke("sandboxes.setDesktopControl", { id, owner }, options),
 +    },
 +
      agentInstances: {
@@ -859,10 +863,10 @@ index 00000000..edaf4543
 +});
 diff --git a/ui/src/api/domain/sandboxes.ts b/ui/src/api/domain/sandboxes.ts
 new file mode 100644
-index 00000000..02c91c8e
+index 00000000..89227d2d
 --- /dev/null
 +++ b/ui/src/api/domain/sandboxes.ts
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,104 @@
 +/**
 + * A standalone scratch environment, as `SandboxService` reports it.
 + *
@@ -904,6 +908,9 @@ index 00000000..02c91c8e
 + * sandbox a call is for. They take no sandbox in the request itself.
 + */
 +export const SANDBOX_ID_HEADER = "kagent-sandbox-id";
++
++/** Who has the desktop's mouse and keyboard: a person in a browser, or the agent. */
++export type DesktopControlOwner = "human" | "agent";
 +
 +/**
 + * The annotation a SandboxTemplate carries when its image ships the desktop.
@@ -965,15 +972,15 @@ index 00000000..02c91c8e
 +  return `in ${formatDistanceStrict(expiry, now)}`;
 +}
 diff --git a/ui/src/api/grpc/operations.ts b/ui/src/api/grpc/operations.ts
-index a2fa9aa5..b66b3b76 100644
+index a2fa9aa5..d91735a2 100644
 --- a/ui/src/api/grpc/operations.ts
 +++ b/ui/src/api/grpc/operations.ts
 @@ -35,6 +35,11 @@ import { ScheduledRunService } from "@/generated/kagent/api/v1/scheduled_runs_pb
   * nothing in the app calls them yet. Adding one is a new id here, not a new path
   * anywhere else.
   *
-+ * - **`sandboxes.startDesktop`** is `ProcessService/StartProcess` followed by
-+ *   `GetProcess` until the process exits. The guest services are upstream
++ * - **`sandboxes.startDesktop`** and **`sandboxes.setDesktopControl`** are each
++ *   `ProcessService/StartProcess` followed by `GetProcess` until the process exits. The guest services are upstream
 + *   (`ateenv.v1alpha`), served by the same apiserver, and know nothing of sandboxes:
 + *   which one a call is for travels as `kagent-sandbox-id` metadata on every call.
 + *
@@ -997,7 +1004,7 @@ index a2fa9aa5..b66b3b76 100644
  import type {
    ApiOperations,
    OperationCallOptions,
-@@ -1316,6 +1324,176 @@ const egressPolicies: Pick<
+@@ -1316,6 +1324,213 @@ const egressPolicies: Pick<
  
  // endregion
  
@@ -1026,7 +1033,7 @@ index a2fa9aa5..b66b3b76 100644
 +
 +/** Idempotent; exits 0 once the VNC ports are listening, at once if they already are. */
 +const START_DESKTOP_COMMAND = ["/usr/local/bin/start-desktop.sh"];
-+const DESKTOP_POLL_INTERVAL_MS = 500;
++const GUEST_POLL_INTERVAL_MS = 500;
 +/** The script answers within about ten seconds; well past that it is stuck, not slow. */
 +const DESKTOP_START_TIMEOUT_MS = 60_000;
 +
@@ -1056,6 +1063,53 @@ index a2fa9aa5..b66b3b76 100644
 +  });
 +}
 +
++/** Marks who is driving the desktop; the agent's synthetic input is refused while it is `human`. */
++const DESKTOP_CONTROL_COMMAND = "desktop-control";
++/** It writes a marker and exits; ten seconds without an answer is a stuck sandbox. */
++const DESKTOP_CONTROL_TIMEOUT_MS = 10_000;
++
++/**
++ * Runs a command inside a sandbox to completion and answers with its exit code.
++ *
++ * `StartProcess` returns as soon as the process exists, so this is that call and then
++ * `GetProcess` until the process has exited. Output is not read: that is a stream
++ * (`StreamProcessOutput`), and nothing here needs more than whether it worked.
++ *
++ * A nonzero exit is the caller's to judge and word; only a command that never
++ * finishes is a failure of this function's own.
++ */
++async function runGuestCommand(
++  operation: keyof ApiOperations,
++  sandboxId: string,
++  command: readonly string[],
++  options: OperationCallOptions,
++  limit: { timeoutMs: number; timedOut: string },
++): Promise<number> {
++  // The guest services do not take a sandbox in the request: it is call metadata,
++  // and a call without it has nowhere to go.
++  const guestCall = {
++    ...call(operation, options),
++    headers: { [SANDBOX_ID_HEADER]: sandboxId },
++  };
++  const processes = serviceClient(ProcessService);
++
++  let proc = await rpc("ProcessService/StartProcess", options.signal, () =>
++    processes.startProcess({ command: [...command] }, guestCall),
++  );
++
++  const getName = "ProcessService/GetProcess";
++  const deadline = Date.now() + limit.timeoutMs;
++  while (proc.state !== ProcessState.EXITED) {
++    if (Date.now() >= deadline) {
++      throw new ApiError(limit.timedOut, { kind: "timeout", url: getName });
++    }
++    await pause(GUEST_POLL_INTERVAL_MS, options.signal);
++    const processId = proc.processId;
++    proc = await rpc(getName, options.signal, () => processes.getProcess({ processId }, guestCall));
++  }
++  return proc.exitCode;
++}
++
 +const sandboxes: Pick<
 +  ApiOperations,
 +  | "sandboxes.list"
@@ -1063,6 +1117,7 @@ index a2fa9aa5..b66b3b76 100644
 +  | "sandboxes.create"
 +  | "sandboxes.delete"
 +  | "sandboxes.startDesktop"
++  | "sandboxes.setDesktopControl"
 +> = {
 +  // Paged like `agentInstances.list`, and followed to the end for the same reasons.
 +  "sandboxes.list": async (input, options) => {
@@ -1130,40 +1185,29 @@ index a2fa9aa5..b66b3b76 100644
 +  },
 +
 +  "sandboxes.startDesktop": async (input, options) => {
-+    // The guest services do not take a sandbox in the request: it is call metadata,
-+    // and a call without it has nowhere to go.
-+    const guestCall = {
-+      ...call("sandboxes.startDesktop", options),
-+      headers: { [SANDBOX_ID_HEADER]: input.id },
-+    };
-+    const processes = serviceClient(ProcessService);
-+
-+    const startName = "ProcessService/StartProcess";
-+    let proc = await rpc(startName, options.signal, () =>
-+      processes.startProcess({ command: START_DESKTOP_COMMAND }, guestCall),
-+    );
-+
-+    const getName = "ProcessService/GetProcess";
-+    const deadline = Date.now() + DESKTOP_START_TIMEOUT_MS;
-+    while (proc.state !== ProcessState.EXITED) {
-+      if (Date.now() >= deadline) {
-+        throw new ApiError(
-+          `The desktop did not finish starting within ${DESKTOP_START_TIMEOUT_MS / 1000} seconds.`,
-+          { kind: "timeout", url: getName },
-+        );
-+      }
-+      await pause(DESKTOP_POLL_INTERVAL_MS, options.signal);
-+      const processId = proc.processId;
-+      proc = await rpc(getName, options.signal, () =>
-+        processes.getProcess({ processId }, guestCall),
++    const exitCode = await runGuestCommand("sandboxes.startDesktop", input.id, START_DESKTOP_COMMAND, options, {
++      timeoutMs: DESKTOP_START_TIMEOUT_MS,
++      timedOut: `The desktop did not finish starting within ${DESKTOP_START_TIMEOUT_MS / 1000} seconds.`,
++    });
++    if (exitCode !== 0) {
++      throw new ApiError(
++        `The desktop failed to start: ${START_DESKTOP_COMMAND[0]} exited with code ${exitCode}. ` +
++          "Check that the sandbox's image includes the desktop.",
++        { kind: "http", url: "ProcessService/GetProcess" },
 +      );
 +    }
++  },
 +
-+    if (proc.exitCode !== 0) {
++  "sandboxes.setDesktopControl": async (input, options) => {
++    const command = [DESKTOP_CONTROL_COMMAND, input.owner];
++    const exitCode = await runGuestCommand("sandboxes.setDesktopControl", input.id, command, options, {
++      timeoutMs: DESKTOP_CONTROL_TIMEOUT_MS,
++      timedOut: `Handing desktop control to the ${input.owner} did not finish within ${DESKTOP_CONTROL_TIMEOUT_MS / 1000} seconds.`,
++    });
++    if (exitCode !== 0) {
 +      throw new ApiError(
-+        `The desktop failed to start: ${START_DESKTOP_COMMAND[0]} exited with code ${proc.exitCode}. ` +
-+          "Check that the sandbox's image includes the desktop.",
-+        { kind: "http", url: getName },
++        `Could not hand desktop control to the ${input.owner}: ${command.join(" ")} exited with code ${exitCode}.`,
++        { kind: "http", url: "ProcessService/GetProcess" },
 +      );
 +    }
 +  },
@@ -1174,7 +1218,7 @@ index a2fa9aa5..b66b3b76 100644
  // region Cluster
  
  /** Convert upstream inventory rows for the UI. */
-@@ -1525,6 +1703,7 @@ export const defaultOperations: ApiOperations = {
+@@ -1525,6 +1740,7 @@ export const defaultOperations: ApiOperations = {
   ...agents,
    ...agentBuildingBlocks,
    ...egressPolicies,
@@ -1250,14 +1294,14 @@ index 88a5478a..7625b047 100644
    useEgressPolicies,
    useEgressPolicy,
 diff --git a/ui/src/api/operations.ts b/ui/src/api/operations.ts
-index f35f66a9..928addfc 100644
+index f35f66a9..14f4fed8 100644
 --- a/ui/src/api/operations.ts
 +++ b/ui/src/api/operations.ts
 @@ -72,6 +72,7 @@ import type {
  } from "./domain/agentTemplates";
  import type { EgressPolicy, EgressPolicyResource } from "./domain/egressPolicies";
  import type { SandboxTemplate } from "./domain/sandboxTemplates";
-+import type { Sandbox } from "./domain/sandboxes";
++import type { DesktopControlOwner, Sandbox } from "./domain/sandboxes";
  
  /** An operation that takes nothing. Written `{}` at the call site. */
  export type NoInput = Record<string, never>;
@@ -1273,7 +1317,7 @@ index f35f66a9..928addfc 100644
  /** One page in Substrate's native order. */
  export interface SubstratePageInput {
    /** Requested rows per upstream page; the returned page may be shorter. */
-@@ -345,6 +351,28 @@ export interface OperationMap {
+@@ -345,6 +351,39 @@ export interface OperationMap {
    /** Empty namespace lists every namespace the caller may read. */
    "sandboxTemplates.list": { input: { namespace?: string }; output: SandboxTemplate[] };
  
@@ -1298,6 +1342,17 @@ index f35f66a9..928addfc 100644
 +   * connecting. Rejects when the script exits nonzero or does not finish in time.
 +   */
 +  "sandboxes.startDesktop": { input: SandboxRef; output: void };
++  /**
++   * Says who is driving a sandbox's desktop, by running `desktop-control` inside it.
++   *
++   * While the owner is `human` the sandbox refuses the agent's synthetic input, so a
++   * person and the agent do not fight over one mouse; `agent` hands it back. Resolves
++   * once the command has exited, and rejects if it exits nonzero.
++   */
++  "sandboxes.setDesktopControl": {
++    input: SandboxRef & { owner: DesktopControlOwner };
++    output: void;
++  };
 +
    "namespaces.list": { input: NoInput; output: NamespaceResponse[] };
    /**
@@ -1403,18 +1458,397 @@ index 6fe34786..4d682a79 100644
    {
      key: "substrate",
      label: "Substrate",
+diff --git a/ui/src/components/common/readClipboardText.ts b/ui/src/components/common/readClipboardText.ts
+new file mode 100644
+index 00000000..5b75492f
+--- /dev/null
++++ b/ui/src/components/common/readClipboardText.ts
+@@ -0,0 +1,22 @@
++/**
++ * The text on the person's clipboard, or `undefined` when the browser will not say.
++ *
++ * The reading counterpart of `copyText`, and guarded for the same reason:
++ * `navigator.clipboard` does not exist outside a secure context, so a bare call
++ * throws over plain http. A read is refused more often than a write besides — it
++ * needs a permission the person can decline, and Firefox only grants it through its
++ * own paste prompt — and unlike a write it has no fallback: there is no way to read
++ * a clipboard the browser has not offered. So "refused" is an ordinary answer here,
++ * and the caller is expected to have another way in (a box to paste into).
++ *
++ * An empty clipboard answers `""`, which is a different thing from being refused.
++ */
++export async function readClipboardText(): Promise<string | undefined> {
++  try {
++    // The one sanctioned use: this is the helper the lint rule points callers at.
++    // eslint-disable-next-line no-restricted-syntax
++    return await navigator.clipboard.readText();
++  } catch {
++    return undefined;
++  }
++}
+diff --git a/ui/src/components/sandbox-desktop/ConversationDesktopPanel.tsx b/ui/src/components/sandbox-desktop/ConversationDesktopPanel.tsx
+new file mode 100644
+index 00000000..d2194f66
+--- /dev/null
++++ b/ui/src/components/sandbox-desktop/ConversationDesktopPanel.tsx
+@@ -0,0 +1,172 @@
++import { useMemo, useState } from "react";
++import { Alert, Button, Select, Tooltip, Typography } from "antd";
++import { ExternalLink, X } from "lucide-react";
++import { useTheme } from "@emotion/react";
++import { Link } from "react-router-dom";
++import { isMockMode, sandboxLabel, type ConversationMessage } from "@/api";
++import { iconControlStyles } from "@/components/agent/controlStyles";
++import { buildPath, paths } from "@/router/routes";
++import { DesktopSession } from "./DesktopSession";
++import { pickSandbox, uuidCandidates } from "./transcriptSandboxes";
++import { useDesktopSandboxes } from "./useDesktopSandboxes";
++
++const { Text } = Typography;
++
++/** Below this the conversation has no room to sit beside a desktop, so the panel covers it. */
++const OVERLAY_BELOW = "1279px";
++
++/**
++ * A sandbox's desktop beside the conversation that is using it.
++ *
++ * Opens watching, not driving: the reason to have this next to a conversation is to
++ * see what the agent is doing, and a panel that took the mouse on opening would stop
++ * the agent every time somebody looked.
++ *
++ * ## Which sandbox
++ *
++ * Nothing links a conversation to a sandbox, so this guesses and then lets the reader
++ * overrule it. The guess is the sandbox most recently mentioned in the transcript —
++ * tool-call arguments and results included, which is where the id really is — and
++ * failing that the newest one with a desktop. The picker in the header is always
++ * there, because the guess is a guess.
++ *
++ * Once a sandbox is on screen it stays until the reader changes it or it stops being
++ * openable: the agent mentioning another id must not pull the desktop out from under
++ * somebody who is driving it.
++ *
++ * Default export so the conversation page can load it — and with it the session's
++ * code — only when somebody opens it.
++ */
++export default function ConversationDesktopPanel({
++  messages,
++  onClose,
++}: {
++  /** The transcript, oldest first. */
++  messages: readonly ConversationMessage[];
++  onClose: () => void;
++}) {
++  const theme = useTheme();
++  const { sandboxes, isKnown, error } = useDesktopSandboxes();
++
++  const guess = useMemo(() => pickSandbox(uuidCandidates(messages), sandboxes), [messages, sandboxes]);
++  const [shownId, setShownId] = useState<string>();
++  const shown = sandboxes.find((sandbox) => sandbox.id === shownId);
++  // Adopts the guess when there is nothing on screen to keep: at first, and when the
++  // sandbox that was showing has gone. Set during render, which React allows for
++  // exactly this — state derived from props that then has to stick.
++  if (!shown && guess && shownId !== guess.id) setShownId(guess.id);
++  const sandbox = shown ?? guess;
++
++  let body: React.ReactNode;
++  if (isMockMode) {
++    body = (
++      <Alert
++        type="info"
++        showIcon
++        title="There is no desktop in mock mode"
++        description="This page is showing fixtures. A desktop is a live VNC session relayed from a real sandbox, and the mock backend has neither, so nothing is started and nothing is connected."
++        data-testid="conversation-desktop-mock"
++      />
++    );
++  } else if (sandbox) {
++    // Keyed by sandbox: switching ends one session, handing control back, and starts another.
++    body = <DesktopSession key={sandbox.id} sandboxId={sandbox.id} initialMode="watching" fill />;
++  } else if (error) {
++    body = (
++      <Alert
++        type="warning"
++        showIcon
++        title="Could not find out which sandboxes have a desktop"
++        description={error.message}
++        data-testid="conversation-desktop-error"
++      />
++    );
++  } else if (isKnown) {
++    body = (
++      <Alert
++        type="info"
++        showIcon
++        title="No desktop to show"
++        description="You have no running sandbox whose template has a desktop. One appears here once it is ready."
++        data-testid="conversation-desktop-none"
++      />
++    );
++  } else {
++    body = null;
++  }
++
++  return (
++    <aside
++      data-testid="conversation-desktop-panel"
++      aria-label="Sandbox desktop"
++      css={{
++        display: "flex",
++        flexDirection: "column",
++        gap: theme.space(2),
++        minWidth: 0,
++        // Twice the conversation's share of what the rail leaves (the
++        // conversation is `flex: 1`). An even split left a 1280x800 screen too
++        // small to read; chat text reflows and a screen does not.
++        flex: "2 1 0",
++        position: "sticky",
++        top: `var(--agent-rail-sticky-top, ${theme.layout.headerHeight + 24}px)`,
++        alignSelf: "flex-start",
++        height: `calc(100vh - ${theme.layout.headerHeight}px - ${theme.space(12)})`,
++        [`@media (max-width: ${OVERLAY_BELOW})`]: {
++          position: "fixed",
++          inset: `${theme.layout.headerHeight}px 0 0 0`,
++          height: "auto",
++          zIndex: 20,
++          padding: theme.space(3),
++          background: theme.color.bg,
++        },
++      }}
++    >
++      <div css={{ display: "flex", alignItems: "center", gap: theme.space(2) }}>
++        <Text strong css={{ flexShrink: 0 }}>
++          Desktop
++        </Text>
++        <Select
++          size="small"
++          css={{ flex: 1, minWidth: 0 }}
++          aria-label="Sandbox"
++          data-testid="conversation-desktop-sandbox"
++          placeholder={isKnown ? "No desktop sandbox" : "Loading sandboxes"}
++          disabled={sandboxes.length === 0}
++          value={sandbox?.id}
++          options={sandboxes.map((row) => ({
++            value: row.id,
++            label: `${sandboxLabel(row)}${row.template ? ` · ${row.template}` : ""}`,
++          }))}
++          onChange={(value: string) => setShownId(value)}
++        />
++        {sandbox ? (
++          <Tooltip title="Open the full desktop page in a new tab">
++            <Link
++              to={buildPath(paths.sandboxDesktop, { id: sandbox.id })}
++              target="_blank"
++              rel="noreferrer"
++              aria-label="Open the full desktop page in a new tab"
++              data-testid="conversation-desktop-full"
++              css={{ display: "inline-flex", color: theme.color.textMuted }}
++            >
++              <ExternalLink size={16} aria-hidden />
++            </Link>
++          </Tooltip>
++        ) : null}
++        <Tooltip title="Close the desktop">
++          <Button
++            type="text"
++            size="small"
++            icon={<X size={16} aria-hidden />}
++            onClick={onClose}
++            aria-label="Close the desktop"
++            data-testid="conversation-desktop-close"
++            css={iconControlStyles(theme)}
++          />
++        </Tooltip>
++      </div>
++      <div css={{ flex: 1, minHeight: 0 }}>{body}</div>
++    </aside>
++  );
++}
+diff --git a/ui/src/components/sandbox-desktop/DesktopSession.test.tsx b/ui/src/components/sandbox-desktop/DesktopSession.test.tsx
+new file mode 100644
+index 00000000..a832b613
+--- /dev/null
++++ b/ui/src/components/sandbox-desktop/DesktopSession.test.tsx
+@@ -0,0 +1,155 @@
++import { ThemeProvider } from "@emotion/react";
++import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { apiClient } from "@/api";
++import { themeFor } from "@/theme/theme";
++import { DesktopSession } from "./DesktopSession";
++import type { ViewerEvent } from "./desktopStatus";
++import type { DesktopMode } from "./desktopControl";
++
++/*
++ * The viewer is the one part that needs a VNC server, so it is replaced by something
++ * that records what it was asked to show and lets a test play the connection's events.
++ * Everything else — the start call, the mode, what the sandbox is told — is the real
++ * session against a spied client.
++ */
++const viewer = vi.hoisted(() => ({
++  props: undefined as { viewOnly: boolean; onEvent: (event: ViewerEvent) => void; onClipboard: (text: string) => void } | undefined,
++  pasted: [] as string[],
++}));
++
++vi.mock("./DesktopViewer", async () => {
++  const { useImperativeHandle } = await import("react");
++  function FakeViewer(props: NonNullable<typeof viewer.props> & { ref?: React.Ref<{ pasteText(text: string): boolean }> }) {
++    viewer.props = props;
++    useImperativeHandle(props.ref, () => ({
++      pasteText(text: string) {
++        viewer.pasted.push(text);
++        return true;
++      },
++    }));
++    return <div data-testid="fake-viewer" data-view-only={String(props.viewOnly)} />;
++  }
++  return { default: FakeViewer };
++});
++
++const SANDBOX = "3d5f8a12-7c44-4e0b-9b1a-6f2e0c8d4a01";
++
++let startDesktop: ReturnType<typeof vi.spyOn>;
++let setDesktopControl: ReturnType<typeof vi.spyOn>;
++
++beforeEach(() => {
++  viewer.props = undefined;
++  viewer.pasted = [];
++  startDesktop = vi.spyOn(apiClient.sandboxes, "startDesktop").mockResolvedValue(undefined);
++  setDesktopControl = vi.spyOn(apiClient.sandboxes, "setDesktopControl").mockResolvedValue(undefined);
++});
++afterEach(() => vi.restoreAllMocks());
++
++function open(initialMode: DesktopMode) {
++  return render(
++    <ThemeProvider theme={themeFor("dark")}>
++      <DesktopSession sandboxId={SANDBOX} initialMode={initialMode} />
++    </ThemeProvider>,
++  );
++}
++
++/** Opens a session and plays it through to a live connection. */
++async function connected(initialMode: DesktopMode) {
++  const view = open(initialMode);
++  await screen.findByTestId("fake-viewer");
++  act(() => viewer.props?.onEvent({ type: "connected" }));
++  await waitFor(() => expect(screen.getByTestId("sandbox-desktop-status")).toHaveAttribute("data-phase", "connected"));
++  return view;
++}
++
++const owners = () => setDesktopControl.mock.calls.map((call: unknown[]) => call[1]);
++
++describe("DesktopSession control", () => {
++  it("starts the desktop before connecting, and tells the sandbox nothing until connected", async () => {
++    open("driving");
++    await screen.findByTestId("fake-viewer");
++    expect(startDesktop).toHaveBeenCalledWith(SANDBOX, expect.anything());
++    expect(setDesktopControl).not.toHaveBeenCalled();
++  });
++
++  it("marks a person as driving once connected, when it opens driving", async () => {
++    await connected("driving");
++    expect(owners()).toEqual(["human"]);
++    expect(screen.getByTestId("fake-viewer")).toHaveAttribute("data-view-only", "false");
++    expect(screen.getByTestId("sandbox-desktop-hint")).toHaveTextContent("The agent's input is blocked until you hand back.");
++  });
++
++  it("leaves the agent in control and sends no input, when it opens watching", async () => {
++    await connected("watching");
++    expect(owners()).toEqual(["agent"]);
++    expect(screen.getByTestId("fake-viewer")).toHaveAttribute("data-view-only", "true");
++    expect(screen.getByTestId("sandbox-desktop-hint")).toHaveTextContent("The agent has the mouse and keyboard.");
++    expect(screen.getByTestId("sandbox-desktop-paste")).toBeDisabled();
++  });
++
++  it("switches both the viewer and the sandbox when the mode changes", async () => {
++    await connected("watching");
++    fireEvent.click(screen.getByText("I'm driving"));
++    await waitFor(() => expect(owners()).toEqual(["agent", "human"]));
++    expect(screen.getByTestId("fake-viewer")).toHaveAttribute("data-view-only", "false");
++  });
++
++  it("keeps what the person picked and warns when the sandbox could not be told", async () => {
++    await connected("watching");
++    setDesktopControl.mockRejectedValueOnce(new Error("desktop-control exited with code 127"));
++    fireEvent.click(screen.getByText("I'm driving"));
++    expect(await screen.findByTestId("sandbox-desktop-control-warning")).toHaveTextContent("exited with code 127");
++    expect(screen.getByTestId("fake-viewer")).toHaveAttribute("data-view-only", "false");
++    expect(screen.getByTestId("sandbox-desktop")).toHaveAttribute("data-mode", "driving");
++  });
++
++  it("hands control back on Disconnect when a person was driving", async () => {
++    await connected("driving");
++    fireEvent.click(screen.getByTestId("sandbox-desktop-disconnect"));
++    expect(owners()).toEqual(["human", "agent"]);
++    expect(screen.queryByTestId("fake-viewer")).not.toBeInTheDocument();
++  });
++
++  it("hands control back on unmount when a person was driving, even if that call fails", async () => {
++    const view = await connected("driving");
++    setDesktopControl.mockRejectedValueOnce(new Error("sandbox is gone"));
++    expect(() => view.unmount()).not.toThrow();
++    expect(owners()).toEqual(["human", "agent"]);
++  });
++
++  it("hands control back when the connection drops", async () => {
++    await connected("driving");
++    act(() => viewer.props?.onEvent({ type: "disconnected", clean: false }));
++    expect(owners()).toEqual(["human", "agent"]);
++  });
++
++  it("sends no hand-back when the agent already had control", async () => {
++    const view = await connected("watching");
++    fireEvent.click(screen.getByTestId("sandbox-desktop-disconnect"));
++    view.unmount();
++    expect(owners()).toEqual(["agent"]);
++  });
++});
++
++describe("DesktopSession clipboard", () => {
++  it("offers what was copied inside the desktop once something has been", async () => {
++    await connected("watching");
++    expect(screen.getByTestId("sandbox-desktop-copy")).toBeDisabled();
++    act(() => viewer.props?.onClipboard("from the desktop"));
++    expect(screen.getByTestId("sandbox-desktop-copy")).toBeEnabled();
++  });
++
++  it("falls back to a box to paste into when the browser will not hand over the clipboard", async () => {
++    // jsdom has no clipboard API, which is the refusal this is about.
++    await connected("driving");
++    fireEvent.click(screen.getByTestId("sandbox-desktop-paste"));
++    const box = await screen.findByTestId("sandbox-desktop-paste-text");
++    fireEvent.change(box, { target: { value: "typed by hand" } });
++    fireEvent.click(screen.getByTestId("sandbox-desktop-paste-send"));
++    expect(viewer.pasted).toEqual(["typed by hand"]);
++    await waitFor(() =>
++      expect(screen.getByTestId("sandbox-desktop-hint")).toHaveTextContent("Press Ctrl+V inside the desktop"),
++    );
++  });
++});
 diff --git a/ui/src/components/sandbox-desktop/DesktopSession.tsx b/ui/src/components/sandbox-desktop/DesktopSession.tsx
 new file mode 100644
-index 00000000..2d484ed5
+index 00000000..bd8a7dc2
 --- /dev/null
 +++ b/ui/src/components/sandbox-desktop/DesktopSession.tsx
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,509 @@
 +import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
-+import { Alert, Button, Space, Spin, Tag, Tooltip } from "antd";
-+import { Maximize, Minimize, RotateCw, Unplug } from "lucide-react";
++import { Alert, Button, Input, Modal, Segmented, Space, Spin, Tag, Tooltip } from "antd";
++import { ClipboardCopy, ClipboardPaste, Maximize, Minimize, RotateCw, Unplug } from "lucide-react";
 +import { useTheme } from "@emotion/react";
-+import { apiClient, sandboxDesktopUrl } from "@/api";
++import { apiClient, sandboxDesktopUrl, type DesktopControlOwner } from "@/api";
++import { copyText } from "@/components/common/copyText";
++import { readClipboardText } from "@/components/common/readClipboardText";
 +import { statusAfter, type DesktopStatus, type ViewerEvent } from "./desktopStatus";
++import {
++  DESKTOP_MODES,
++  clipboardPreview,
++  hintFor,
++  mustHandBack,
++  ownerFor,
++  viewOnlyFor,
++  type DesktopMode,
++} from "./desktopControl";
++import type { DesktopViewerHandle } from "./DesktopViewer";
 +
 +// Its own chunk: noVNC is only fetched by someone who opens a desktop.
 +const DesktopViewer = lazy(() => import("./DesktopViewer"));
@@ -1427,9 +1861,17 @@ index 00000000..2d484ed5
 +  failed: { label: "Failed", color: "error" },
 +};
 +
++const PASTE_SENT =
++  "Sent to the desktop's clipboard. Press Ctrl+V inside the desktop to paste it (Shift+Insert in the terminal).";
++/** How long a confirmation stays up. Long enough to read the key to press. */
++const NOTICE_MS = 8_000;
++
 +function messageOf(cause: unknown): string {
 +  return cause instanceof Error ? cause.message : String(cause);
 +}
++
++/** Which of the two clipboard dialogs is open, and for "copy" the text it is showing. */
++type ClipboardDialog = { kind: "paste" } | { kind: "copy"; text: string };
 +
 +/**
 + * A sandbox's desktop: start it, connect to it, and the controls around it.
@@ -1441,8 +1883,33 @@ index 00000000..2d484ed5
 + * relay — and Reconnect runs both again rather than only the second: the start
 + * script is idempotent and returns at once when the desktop is already listening,
 + * and a desktop that died is the likeliest reason to be reconnecting.
++ *
++ * ## Who is driving
++ *
++ * A person and an agent share one mouse. The mode says which of them has it, and two
++ * things follow from it together: this viewer stops or starts sending input
++ * (`viewOnly`), and the sandbox is told to refuse or accept the agent's
++ * (`sandboxes.setDesktopControl`). The first is immediate and local, so it is never
++ * held up by the second; if the second fails the page says so and keeps what the
++ * person picked, because a toggle that snaps back is worse than one with a warning
++ * beside it.
++ *
++ * Control is handed back when a session that was driving ends — on Disconnect, when
++ * the connection drops, and on unmount — so a closed panel does not leave the agent
++ * locked out. Best effort: nothing waits on it and it cannot fail the page. A closed
++ * *tab* is not covered: nothing runs reliably then.
 + */
-+export function DesktopSession({ sandboxId }: { sandboxId: string }) {
++export function DesktopSession({
++  sandboxId,
++  initialMode,
++  fill = false,
++}: {
++  sandboxId: string;
++  /** What the session starts as, and what it tells the sandbox on first connecting. */
++  initialMode: DesktopMode;
++  /** Take the parent's height rather than the viewport's. For a panel that sizes itself. */
++  fill?: boolean;
++}) {
 +  const theme = useTheme();
 +  const [attempt, setAttempt] = useState(0);
 +  const [status, setStatus] = useState<DesktopStatus>({ phase: "starting" });
@@ -1462,16 +1929,137 @@ index 00000000..2d484ed5
 +    return () => controller.abort();
 +  }, [sandboxId, attempt]);
 +
++  // --- Who is driving -----------------------------------------------------
++
++  const [mode, setMode] = useState<DesktopMode>(initialMode);
++  const [controlWarning, setControlWarning] = useState<string>();
++  // Read by callbacks that outlive a render: the connect handler and the unmount.
++  const modeNow = useRef(mode);
++  const isConnected = useRef(false);
++  /** What the sandbox was last told, so a hand-back is sent only when one is owed. */
++  const announced = useRef<DesktopControlOwner | undefined>(undefined);
++  /** Counts announcements, so a slow answer to an old one cannot overwrite a newer one's. */
++  const announcement = useRef(0);
++
++  const announce = useCallback(
++    (owner: DesktopControlOwner) => {
++      announced.current = owner;
++      announcement.current += 1;
++      const mine = announcement.current;
++      apiClient.sandboxes.setDesktopControl(sandboxId, owner).then(
++        () => {
++          if (announcement.current === mine) setControlWarning(undefined);
++        },
++        (cause: unknown) => {
++          if (announcement.current !== mine) return;
++          setControlWarning(
++            owner === "human"
++              ? `The sandbox was not told you are driving, so the agent's input may not be blocked: ${messageOf(cause)}`
++              : `The sandbox was not told the agent has control back, so its input may still be blocked: ${messageOf(cause)}`,
++          );
++        },
++      );
++    },
++    [sandboxId],
++  );
++
++  /** Gives the desktop back if this session took it. Fire and forget, by design. */
++  const handBack = useCallback(() => {
++    if (!mustHandBack(announced.current)) return;
++    announced.current = "agent";
++    announcement.current += 1;
++    void apiClient.sandboxes.setDesktopControl(sandboxId, "agent").catch(() => {
++      // Nobody is left to tell, and the sandbox may be gone.
++    });
++  }, [sandboxId]);
++
++  // On unmount: navigating away, closing the panel, switching sandbox.
++  useEffect(() => handBack, [handBack]);
++
++  const changeMode = (next: DesktopMode) => {
++    modeNow.current = next;
++    setMode(next);
++    // Before a connection there is nothing to drive; connecting announces it.
++    if (isConnected.current) announce(ownerFor(next));
++  };
++
++  const onViewerEvent = useCallback(
++    (event: ViewerEvent) => {
++      if (event.type === "connected") {
++        isConnected.current = true;
++        announce(ownerFor(modeNow.current));
++      } else {
++        isConnected.current = false;
++        handBack();
++      }
++      setStatus((current) => statusAfter(current, event));
++    },
++    [announce, handBack],
++  );
++
 +  const reconnect = () => {
++    isConnected.current = false;
 +    setStatus({ phase: "starting" });
 +    setAttempt((value) => value + 1);
 +  };
 +  // Unmounting the viewer is what disconnects it; its late events are dropped.
-+  const disconnect = () => setStatus({ phase: "disconnected" });
++  const disconnect = () => {
++    isConnected.current = false;
++    handBack();
++    setStatus({ phase: "disconnected" });
++  };
 +
-+  const onViewerEvent = useCallback((event: ViewerEvent) => {
-+    setStatus((current) => statusAfter(current, event));
++  // --- Clipboard ----------------------------------------------------------
++
++  const viewer = useRef<DesktopViewerHandle | null>(null);
++  const [notice, setNotice] = useState<string>();
++  const noticeTimer = useRef<number | undefined>(undefined);
++  const flash = (text: string) => {
++    window.clearTimeout(noticeTimer.current);
++    setNotice(text);
++    noticeTimer.current = window.setTimeout(() => setNotice(undefined), NOTICE_MS);
++  };
++  useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
++
++  /** The last text copied inside the desktop. Kept so it can be copied out on a click. */
++  const [fromDesktop, setFromDesktop] = useState<string>();
++  const [dialog, setDialog] = useState<ClipboardDialog>();
++  const [draft, setDraft] = useState("");
++
++  const onClipboard = useCallback((text: string) => {
++    setFromDesktop(text);
++    // Tried, not relied on: a browser refuses a clipboard write that no click asked
++    // for, which is most of the time here. The button is the dependable way out.
++    void copyText(text);
 +  }, []);
++
++  const sendToDesktop = (text: string) => {
++    if (viewer.current?.pasteText(text)) flash(PASTE_SENT);
++    else flash("Not connected, so nothing was sent to the desktop.");
++  };
++
++  const openPasteDialog = () => {
++    setDraft("");
++    setDialog({ kind: "paste" });
++  };
++
++  const pasteToDesktop = async () => {
++    const text = await readClipboardText();
++    // Refused, or not offered: no permission, an insecure context, Firefox. And an
++    // empty clipboard, which leaves nothing to send. Either way the person can still
++    // paste into a box themselves, which needs no permission.
++    if (!text) openPasteDialog();
++    else sendToDesktop(text);
++  };
++
++  const copyFromDesktop = async () => {
++    if (fromDesktop === undefined) return;
++    if (await copyText(fromDesktop)) flash("Copied the desktop's clipboard to yours.");
++    // Shown instead, so it can be selected and copied by hand.
++    else setDialog({ kind: "copy", text: fromDesktop });
++  };
++
++  // --- Fullscreen ---------------------------------------------------------
 +
 +  const frame = useRef<HTMLDivElement>(null);
 +  const [isFullscreen, setFullscreen] = useState(false);
@@ -1486,8 +2074,12 @@ index 00000000..2d484ed5
 +    // simply does nothing then, and the desktop is unaffected.
 +    void request?.catch(() => {});
 +  };
++  // Fullscreen shows this element and nothing else, so anything antd would hang off
++  // `document.body` — a tooltip, a dialog — has to hang off this instead to be seen.
++  const popupContainer = () => frame.current ?? document.body;
 +
 +  const live = status.phase === "connecting" || status.phase === "connected";
++  const connected = status.phase === "connected";
 +  const tag = STATUS_TAG[status.phase];
 +  const message = status.phase === "failed" || status.phase === "disconnected" ? status.message : undefined;
 +
@@ -1495,29 +2087,89 @@ index 00000000..2d484ed5
 +    <div
 +      ref={frame}
 +      data-testid="sandbox-desktop"
++      data-mode={mode}
 +      css={{
 +        display: "flex",
 +        flexDirection: "column",
-+        gap: theme.space(3),
++        gap: theme.space(2),
 +        // The page's own header and padding sit above; the desktop takes the rest.
-+        height: "calc(100vh - 230px)",
-+        minHeight: 420,
++        height: fill ? "100%" : "calc(100vh - 230px)",
++        minHeight: fill ? 0 : 420,
 +        "&:fullscreen": { height: "100vh", padding: theme.space(3), background: theme.color.bg },
 +      }}
 +    >
-+      <div css={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: theme.space(3) }}>
-+        <Tag
-+          color={tag.color}
-+          data-testid="sandbox-desktop-status"
-+          data-phase={status.phase}
-+          // Announced, because the phases change with nobody touching the page.
-+          role="status"
-+          aria-live="polite"
-+        >
-+          {tag.label}
-+        </Tag>
-+        <Space size={8}>
++      <div
++        css={{
++          display: "flex",
++          alignItems: "center",
++          justifyContent: "space-between",
++          // Wraps: in the conversation's side panel this row has half a window.
++          flexWrap: "wrap",
++          gap: theme.space(2),
++        }}
++      >
++        <Space size={8} wrap>
++          <Tag
++            color={tag.color}
++            data-testid="sandbox-desktop-status"
++            data-phase={status.phase}
++            // Announced, because the phases change with nobody touching the page.
++            role="status"
++            aria-live="polite"
++            css={{ marginInlineEnd: 0 }}
++          >
++            {tag.label}
++          </Tag>
++          <Segmented<DesktopMode>
++            size="small"
++            aria-label="Who is driving the desktop"
++            data-testid="sandbox-desktop-mode"
++            value={mode}
++            options={DESKTOP_MODES.map(({ value, label }) => ({ value, label }))}
++            onChange={changeMode}
++          />
++        </Space>
++        <Space size={6} wrap>
++          <Tooltip
++            getPopupContainer={popupContainer}
++            title={
++              !connected
++                ? "Connect to the desktop first."
++                : mode === "watching"
++                  ? "Switch to “I'm driving” to send text to the desktop."
++                  : "Send your clipboard's text to the desktop's clipboard"
++            }
++          >
++            <Button
++              size="small"
++              icon={<ClipboardPaste size={14} aria-hidden />}
++              onClick={() => void pasteToDesktop()}
++              disabled={!connected || mode === "watching"}
++              data-testid="sandbox-desktop-paste"
++            >
++              Paste to desktop
++            </Button>
++          </Tooltip>
++          <Tooltip
++            getPopupContainer={popupContainer}
++            title={
++              fromDesktop === undefined
++                ? "Nothing has been copied inside the desktop yet."
++                : `Copy to your clipboard: ${clipboardPreview(fromDesktop)}`
++            }
++          >
++            <Button
++              size="small"
++              icon={<ClipboardCopy size={14} aria-hidden />}
++              onClick={() => void copyFromDesktop()}
++              disabled={fromDesktop === undefined}
++              data-testid="sandbox-desktop-copy"
++            >
++              Copy from desktop
++            </Button>
++          </Tooltip>
 +          <Button
++            size="small"
 +            icon={<RotateCw size={14} aria-hidden />}
 +            onClick={reconnect}
 +            disabled={status.phase === "starting"}
@@ -1526,6 +2178,7 @@ index 00000000..2d484ed5
 +            Reconnect
 +          </Button>
 +          <Button
++            size="small"
 +            icon={<Unplug size={14} aria-hidden />}
 +            onClick={disconnect}
 +            disabled={!live}
@@ -1533,8 +2186,9 @@ index 00000000..2d484ed5
 +          >
 +            Disconnect
 +          </Button>
-+          <Tooltip title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}>
++          <Tooltip getPopupContainer={popupContainer} title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}>
 +            <Button
++              size="small"
 +              icon={isFullscreen ? <Minimize size={14} aria-hidden /> : <Maximize size={14} aria-hidden />}
 +              onClick={toggleFullscreen}
 +              aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
@@ -1544,6 +2198,27 @@ index 00000000..2d484ed5
 +          </Tooltip>
 +        </Space>
 +      </div>
++
++      {/* One line, always there, so the row above does not move when it changes. */}
++      <div
++        css={{ color: theme.color.textMuted, fontSize: 12, minHeight: 18 }}
++        data-testid="sandbox-desktop-hint"
++        role="status"
++        aria-live="polite"
++      >
++        {notice ?? hintFor(mode)}
++      </div>
++
++      {controlWarning ? (
++        <Alert
++          type="warning"
++          showIcon
++          closable
++          onClose={() => setControlWarning(undefined)}
++          title={controlWarning}
++          data-testid="sandbox-desktop-control-warning"
++        />
++      ) : null}
 +
 +      {status.phase === "failed" ? (
 +        <Alert
@@ -1575,7 +2250,14 @@ index 00000000..2d484ed5
 +      >
 +        {live ? (
 +          <Suspense fallback={null}>
-+            <DesktopViewer key={attempt} url={sandboxDesktopUrl(sandboxId)} onEvent={onViewerEvent} />
++            <DesktopViewer
++              key={attempt}
++              url={sandboxDesktopUrl(sandboxId)}
++              viewOnly={viewOnlyFor(mode)}
++              onEvent={onViewerEvent}
++              onClipboard={onClipboard}
++              ref={viewer}
++            />
 +          </Suspense>
 +        ) : null}
 +        {status.phase !== "connected" ? (
@@ -1602,16 +2284,69 @@ index 00000000..2d484ed5
 +          </div>
 +        ) : null}
 +      </div>
++
++      {dialog?.kind === "paste" ? (
++        <Modal
++          open
++          getContainer={popupContainer}
++          title="Paste to desktop"
++          okText="Send to desktop"
++          okButtonProps={{ disabled: draft === "", "data-testid": "sandbox-desktop-paste-send" }}
++          onOk={() => {
++            sendToDesktop(draft);
++            setDialog(undefined);
++          }}
++          onCancel={() => setDialog(undefined)}
++          destroyOnHidden
++        >
++          <p css={{ color: theme.color.textMuted, fontSize: 13 }}>
++            This browser did not hand over your clipboard, or it held no text. Paste the text
++            here instead and it will be put on the desktop's clipboard.
++          </p>
++          <Input.TextArea
++            autoFocus
++            rows={6}
++            value={draft}
++            aria-label="Text to send to the desktop"
++            data-testid="sandbox-desktop-paste-text"
++            onChange={(event) => setDraft(event.target.value)}
++          />
++        </Modal>
++      ) : null}
++
++      {dialog?.kind === "copy" ? (
++        <Modal
++          open
++          getContainer={popupContainer}
++          title="Copy from desktop"
++          footer={<Button onClick={() => setDialog(undefined)}>Close</Button>}
++          onCancel={() => setDialog(undefined)}
++          destroyOnHidden
++        >
++          <p css={{ color: theme.color.textMuted, fontSize: 13 }}>
++            This browser would not write to your clipboard. This is what was copied inside the
++            desktop; select it and copy it yourself.
++          </p>
++          <Input.TextArea
++            readOnly
++            rows={6}
++            value={dialog.text}
++            aria-label="Text copied inside the desktop"
++            data-testid="sandbox-desktop-copy-text"
++            onFocus={(event) => event.target.select()}
++          />
++        </Modal>
++      ) : null}
 +    </div>
 +  );
 +}
 diff --git a/ui/src/components/sandbox-desktop/DesktopViewer.tsx b/ui/src/components/sandbox-desktop/DesktopViewer.tsx
 new file mode 100644
-index 00000000..bec101c6
+index 00000000..5faccddc
 --- /dev/null
 +++ b/ui/src/components/sandbox-desktop/DesktopViewer.tsx
-@@ -0,0 +1,118 @@
-+import { useEffect, useRef } from "react";
+@@ -0,0 +1,170 @@
++import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
 +import RFB from "@novnc/novnc";
 +import type { ViewerEvent } from "./desktopStatus";
 +
@@ -1623,6 +2358,17 @@ index 00000000..bec101c6
 + * say "Connecting" for as long as the tab stayed open.
 + */
 +const CONNECT_TIMEOUT_MS = 20_000;
++
++/** What the session can ask of a live connection, without holding the RFB object. */
++export interface DesktopViewerHandle {
++  /**
++   * Puts text on the desktop's clipboard. It is not typed anywhere: the person
++   * pastes it inside the desktop themselves.
++   *
++   * @returns false when there is no connection to send it over.
++   */
++  pasteText(text: string): boolean;
++}
 +
 +/**
 + * One RFB connection, drawn into a box that fills its parent.
@@ -1638,19 +2384,49 @@ index 00000000..bec101c6
 + */
 +export default function DesktopViewer({
 +  url,
++  viewOnly,
 +  onEvent,
++  onClipboard,
++  ref,
 +}: {
 +  /** Absolute `ws:`/`wss:` address of the controller's VNC relay. */
 +  url: string;
++  /** Show the screen without sending this person's mouse or keyboard. */
++  viewOnly: boolean;
 +  onEvent: (event: ViewerEvent) => void;
++  /** Text was copied inside the desktop. */
++  onClipboard: (text: string) => void;
++  ref?: Ref<DesktopViewerHandle>;
 +}) {
 +  const screen = useRef<HTMLDivElement>(null);
 +  // Read through a ref so a parent re-rendering with a new callback does not tear
 +  // the connection down and open another.
 +  const report = useRef(onEvent);
++  const reportClipboard = useRef(onClipboard);
++  // The same, for the mode: changing it must flip a flag on the connection there
++  // is, not open a new one.
++  const wantsViewOnly = useRef(viewOnly);
++  const connection = useRef<RFB | null>(null);
++  const isConnected = useRef(false);
++  useImperativeHandle(
++    ref,
++    () => ({
++      pasteText(text) {
++        if (!connection.current || !isConnected.current) return false;
++        connection.current.clipboardPasteFrom(text);
++        return true;
++      },
++    }),
++    [],
++  );
 +  useEffect(() => {
 +    report.current = onEvent;
-+  }, [onEvent]);
++    reportClipboard.current = onClipboard;
++  }, [onEvent, onClipboard]);
++  useEffect(() => {
++    wantsViewOnly.current = viewOnly;
++    if (connection.current) connection.current.viewOnly = viewOnly;
++  }, [viewOnly]);
 +
 +  useEffect(() => {
 +    const target = screen.current;
@@ -1682,6 +2458,8 @@ index 00000000..bec101c6
 +    // display, and asking only produces a session that ignores the request.
 +    rfb.resizeSession = false;
 +    rfb.background = "transparent";
++    rfb.viewOnly = wantsViewOnly.current;
++    connection.current = rfb;
 +
 +    // Reported as the socket closing before it connected, which is what it amounts
 +    // to; the parent then unmounts this, and the cleanup below closes the socket.
@@ -1689,11 +2467,18 @@ index 00000000..bec101c6
 +
 +    rfb.addEventListener("connect", () => {
 +      window.clearTimeout(timeout);
++      isConnected.current = true;
 +      emit({ type: "connected" });
 +      rfb.focus();
 +    });
++    // The VNC server mirrors the X clipboard, so this fires when something is
++    // copied inside the desktop.
++    rfb.addEventListener("clipboard", (event) => {
++      if (current) reportClipboard.current(event.detail.text);
++    });
 +    rfb.addEventListener("disconnect", (event) => {
 +      window.clearTimeout(timeout);
++      isConnected.current = false;
 +      emit({ type: "disconnected", clean: event.detail.clean });
 +    });
 +    rfb.addEventListener("securityfailure", (event) => {
@@ -1712,6 +2497,8 @@ index 00000000..bec101c6
 +
 +    return () => {
 +      current = false;
++      isConnected.current = false;
++      connection.current = null;
 +      window.clearTimeout(timeout);
 +      try {
 +        rfb.disconnect();
@@ -1728,6 +2515,93 @@ index 00000000..bec101c6
 +      css={{ position: "absolute", inset: 0, overflow: "hidden" }}
 +    />
 +  );
++}
+diff --git a/ui/src/components/sandbox-desktop/desktopControl.test.ts b/ui/src/components/sandbox-desktop/desktopControl.test.ts
+new file mode 100644
+index 00000000..f3c7f089
+--- /dev/null
++++ b/ui/src/components/sandbox-desktop/desktopControl.test.ts
+@@ -0,0 +1,29 @@
++import { describe, expect, it } from "vitest";
++import { clipboardPreview, hintFor, mustHandBack, ownerFor, viewOnlyFor } from "./desktopControl";
++
++describe("desktop control mode", () => {
++  it("withholds this person's input and leaves the agent in control while watching", () => {
++    expect(viewOnlyFor("watching")).toBe(true);
++    expect(ownerFor("watching")).toBe("agent");
++    expect(hintFor("watching")).toBe("The agent has the mouse and keyboard.");
++  });
++
++  it("sends this person's input and blocks the agent's while driving", () => {
++    expect(viewOnlyFor("driving")).toBe(false);
++    expect(ownerFor("driving")).toBe("human");
++    expect(hintFor("driving")).toBe("The agent's input is blocked until you hand back.");
++  });
++
++  it("hands back only when the sandbox was last told a person is driving", () => {
++    expect(mustHandBack("human")).toBe(true);
++    expect(mustHandBack("agent")).toBe(false);
++    expect(mustHandBack(undefined)).toBe(false);
++  });
++});
++
++describe("clipboardPreview", () => {
++  it("keeps short text whole and cuts long text with an ellipsis", () => {
++    expect(clipboardPreview("  hello  ")).toBe("hello");
++    expect(clipboardPreview("abcdef", 3)).toBe("abc…");
++  });
++});
+diff --git a/ui/src/components/sandbox-desktop/desktopControl.ts b/ui/src/components/sandbox-desktop/desktopControl.ts
+new file mode 100644
+index 00000000..20d7cdbe
+--- /dev/null
++++ b/ui/src/components/sandbox-desktop/desktopControl.ts
+@@ -0,0 +1,46 @@
++import type { DesktopControlOwner } from "@/api";
++
++/**
++ * Who the person at this page says has the desktop.
++ *
++ * Two facts move together and must not drift apart: whether this viewer sends input
++ * (`viewOnly`, enforced here in the browser) and whether the sandbox accepts the
++ * agent's input (`desktop-control`, enforced in the sandbox). The mode is the single
++ * thing both are derived from.
++ */
++export type DesktopMode = "watching" | "driving";
++
++export const DESKTOP_MODES: readonly { value: DesktopMode; label: string; hint: string }[] = [
++  { value: "watching", label: "Watching", hint: "The agent has the mouse and keyboard." },
++  { value: "driving", label: "I'm driving", hint: "The agent's input is blocked until you hand back." },
++];
++
++/** Whether the viewer withholds this person's mouse and keyboard. */
++export function viewOnlyFor(mode: DesktopMode): boolean {
++  return mode === "watching";
++}
++
++/** Who the sandbox should accept input from. */
++export function ownerFor(mode: DesktopMode): DesktopControlOwner {
++  return mode === "driving" ? "human" : "agent";
++}
++
++export function hintFor(mode: DesktopMode): string {
++  return DESKTOP_MODES.find((entry) => entry.value === mode)?.hint ?? "";
++}
++
++/**
++ * Whether control has to be handed back when the session ends.
++ *
++ * Only when the sandbox was last told a person is driving: otherwise the agent
++ * already has it, and a hand-back would be a call to a sandbox that may be gone.
++ */
++export function mustHandBack(lastAnnounced: DesktopControlOwner | undefined): boolean {
++  return lastAnnounced === "human";
++}
++
++/** Clipboard text, cut down to something a tooltip can hold. */
++export function clipboardPreview(text: string, limit = 240): string {
++  const flat = text.trim();
++  return flat.length > limit ? `${flat.slice(0, limit)}…` : flat;
 +}
 diff --git a/ui/src/components/sandbox-desktop/desktopStatus.test.ts b/ui/src/components/sandbox-desktop/desktopStatus.test.ts
 new file mode 100644
@@ -1822,6 +2696,199 @@ index 00000000..e51688ae
 +        ? { phase: "disconnected" }
 +        : { phase: "disconnected", message: "The connection to the desktop was lost." };
 +  }
++}
+diff --git a/ui/src/components/sandbox-desktop/transcriptSandboxes.test.ts b/ui/src/components/sandbox-desktop/transcriptSandboxes.test.ts
+new file mode 100644
+index 00000000..842bff4e
+--- /dev/null
++++ b/ui/src/components/sandbox-desktop/transcriptSandboxes.test.ts
+@@ -0,0 +1,68 @@
++import { describe, expect, it } from "vitest";
++import type { ConversationMessage, ConversationPart, Sandbox } from "@/api";
++import { pickSandbox, uuidCandidates } from "./transcriptSandboxes";
++
++const A = "3d5f8a12-7c44-4e0b-9b1a-6f2e0c8d4a01";
++const B = "8e1b2c34-5d6f-4a70-8b9c-0d1e2f3a4b02";
++const C = "c47a9d50-2e3f-4b61-a7c8-9d0e1f2a3b03";
++
++let next = 0;
++function message(...parts: ConversationPart[]): ConversationMessage {
++  next += 1;
++  return { id: `m${next}`, role: "agent", parts, createdAt: "" };
++}
++const text = (value: string): ConversationPart => ({ kind: "text", text: value });
++const toolCall = (data: Record<string, unknown>): ConversationPart => ({ kind: "data", dataKind: "tool_call", data });
++const toolResult = (data: Record<string, unknown>): ConversationPart => ({ kind: "data", dataKind: "tool_result", data });
++
++function sandbox(id: string, createdAt: string): Sandbox {
++  return { id, name: "", creator: "me", template: "kagent/desktop", state: "ready", operation: "unspecified", createdAt, expiresAt: "" };
++}
++
++describe("uuidCandidates", () => {
++  it("orders ids by how recently they were mentioned, newest first", () => {
++    const messages = [message(text(`made ${A}`)), message(text(`then ${B}`)), message(text("no ids here"))];
++    expect(uuidCandidates(messages)).toEqual([B, A]);
++  });
++
++  it("reads tool-call arguments and tool results, however deeply the id is nested", () => {
++    const messages = [
++      message(toolResult({ response: { result: { sandbox: { id: A } } } })),
++      message(toolCall({ name: "run_command", args: { sandbox_id: B, command: ["ls"] } })),
++    ];
++    expect(uuidCandidates(messages)).toEqual([B, A]);
++  });
++
++  it("takes later parts of one message, and later ids in one part, as more recent", () => {
++    expect(uuidCandidates([message(text(`${A} and ${B}`), toolCall({ id: C }))])).toEqual([C, B, A]);
++  });
++
++  it("lists an id once, at its most recent mention, whatever its case", () => {
++    const messages = [message(text(A)), message(text(B)), message(text(A.toUpperCase()))];
++    expect(uuidCandidates(messages)).toEqual([A, B]);
++  });
++
++  it("finds nothing in an empty transcript or one without ids", () => {
++    expect(uuidCandidates([])).toEqual([]);
++    expect(uuidCandidates([message(text("3d5f8a12 is not a whole id"))])).toEqual([]);
++  });
++});
++
++describe("pickSandbox", () => {
++  const older = sandbox(A, "2026-12-03T10:00:00Z");
++  const newer = sandbox(B, "2026-12-03T11:00:00Z");
++
++  it("takes the most recently mentioned id that is an eligible sandbox", () => {
++    // C is mentioned last but is not a sandbox the caller can open: a task id, say.
++    expect(pickSandbox([C, A, B], [older, newer])).toBe(older);
++  });
++
++  it("falls back to the newest eligible sandbox when nothing mentioned matches", () => {
++    expect(pickSandbox([C], [older, newer])).toBe(newer);
++    expect(pickSandbox([], [newer, older])).toBe(newer);
++  });
++
++  it("has nothing to offer when no sandbox is eligible", () => {
++    expect(pickSandbox([A], [])).toBeUndefined();
++  });
++});
+diff --git a/ui/src/components/sandbox-desktop/transcriptSandboxes.ts b/ui/src/components/sandbox-desktop/transcriptSandboxes.ts
+new file mode 100644
+index 00000000..c9925604
+--- /dev/null
++++ b/ui/src/components/sandbox-desktop/transcriptSandboxes.ts
+@@ -0,0 +1,79 @@
++import type { ConversationMessage, ConversationPart, Sandbox } from "@/api";
++
++const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
++
++/**
++ * Everything in one transcript part that could carry a sandbox id, as text.
++ *
++ * Tool calls and their results are structured data, not prose, and that is where a
++ * sandbox id most reliably appears: in the arguments of the call that used it and
++ * the result of the one that created it. They are serialised whole rather than
++ * read by field name, because which tool an agent uses to make a sandbox, and what
++ * it calls the id, is the agent's business and changes without this file hearing.
++ */
++function partText(part: ConversationPart): string {
++  switch (part.kind) {
++    case "text":
++      return part.text;
++    case "data":
++      return safeJson(part.data);
++    case "tool_approval":
++      return safeJson(part.approval);
++    case "ask_user":
++      return safeJson(part.interaction);
++    case "file":
++      return part.name;
++  }
++}
++
++function safeJson(value: unknown): string {
++  try {
++    return JSON.stringify(value) ?? "";
++  } catch {
++    // A cycle or a BigInt. Nothing to find in what cannot be read.
++    return "";
++  }
++}
++
++/**
++ * Every UUID the transcript mentions, most recently mentioned first, without repeats.
++ *
++ * A conversation has no formal link to a sandbox, so this is a guess from what was
++ * said: the last sandbox the agent talked about or acted on is the one a reader most
++ * likely wants to look at. Most UUIDs in a transcript are not sandboxes — task ids,
++ * request ids — which is why this only orders candidates and `pickSandbox` decides.
++ *
++ * @param messages oldest first, as the transcript holds them.
++ */
++export function uuidCandidates(messages: readonly ConversationMessage[]): string[] {
++  const seen = new Set<string>();
++  for (let m = messages.length - 1; m >= 0; m -= 1) {
++    const parts = messages[m].parts;
++    for (let p = parts.length - 1; p >= 0; p -= 1) {
++      const found = partText(parts[p]).match(UUID) ?? [];
++      for (let i = found.length - 1; i >= 0; i -= 1) seen.add(found[i].toLowerCase());
++    }
++  }
++  return [...seen];
++}
++
++/**
++ * The sandbox to show for a conversation, from those that have a desktop to open.
++ *
++ * The most recently mentioned one that is eligible; failing that, the newest
++ * eligible one, on the reasoning that a sandbox made during this conversation is
++ * newer than one left over from another.
++ */
++export function pickSandbox(
++  candidates: readonly string[],
++  eligible: readonly Sandbox[],
++): Sandbox | undefined {
++  for (const id of candidates) {
++    const match = eligible.find((sandbox) => sandbox.id.toLowerCase() === id);
++    if (match) return match;
++  }
++  return eligible.reduce<Sandbox | undefined>(
++    (newest, sandbox) => (!newest || sandbox.createdAt > newest.createdAt ? sandbox : newest),
++    undefined,
++  );
++}
+diff --git a/ui/src/components/sandbox-desktop/useDesktopSandboxes.ts b/ui/src/components/sandbox-desktop/useDesktopSandboxes.ts
+new file mode 100644
+index 00000000..20f161df
+--- /dev/null
++++ b/ui/src/components/sandbox-desktop/useDesktopSandboxes.ts
+@@ -0,0 +1,28 @@
++import { useMemo } from "react";
++import { canOpenDesktop, useSandboxTemplates, useSandboxes, type Sandbox } from "@/api";
++
++/**
++ * The caller's sandboxes whose desktop can be opened right now.
++ *
++ * Two reads — the sandboxes, and the templates that say which have a desktop — and
++ * the list re-reads on an interval (`useSandboxes`), so one an agent creates in the
++ * middle of a conversation turns up without the reader doing anything.
++ *
++ * `isKnown` is false until both reads have answered: "none" before then would be a
++ * claim about sandboxes nobody has looked at yet.
++ */
++export function useDesktopSandboxes(): { sandboxes: Sandbox[]; isKnown: boolean; error: Error | undefined } {
++  const all = useSandboxes();
++  const templates = useSandboxTemplates();
++
++  const sandboxes = useMemo(
++    () => (all.data ?? []).filter((sandbox) => canOpenDesktop(sandbox, templates.data)),
++    [all.data, templates.data],
++  );
++
++  return {
++    sandboxes,
++    isKnown: all.data !== undefined && templates.data !== undefined,
++    error: all.error ?? templates.error,
++  };
 +}
 diff --git a/ui/src/mocks/fixtures.ts b/ui/src/mocks/fixtures.ts
 index 315e1f2c..9ce97da5 100644
@@ -1948,18 +3015,21 @@ index 315e1f2c..9ce97da5 100644
 +  },
  ];
 diff --git a/ui/src/mocks/mockBackend.test.ts b/ui/src/mocks/mockBackend.test.ts
-index 56efadca..0c899e7a 100644
+index 56efadca..62b5d6bd 100644
 --- a/ui/src/mocks/mockBackend.test.ts
 +++ b/ui/src/mocks/mockBackend.test.ts
-@@ -22,6 +22,7 @@ import type { OperationId, OperationInput } from "@/api/operations";
+@@ -20,8 +20,9 @@ import { clearApiExtensions } from "@/api/extensionPoints";
+ import { invoke, operationIds } from "@/api/operations";
+ import type { OperationId, OperationInput } from "@/api/operations";
  import { setApiTransport } from "@/api/transport";
- import { mockTransport } from "./transport";
+-import { mockTransport } from "./transport";
++import { mockDesktopOwner, mockTransport } from "./transport";
  import { MOCK_INSTANCE_CREATOR } from "./fixtures";
 +import { canOpenDesktop } from "@/api/domain/sandboxes";
  import { DISPOSABLE_CHECKPOINT, SEEDED_CHECKPOINT } from "./state";
  
  beforeAll(() => setApiTransport(mockTransport));
-@@ -215,6 +216,17 @@ const INPUTS = {
+@@ -215,6 +216,18 @@ const INPUTS = {
    "egressPolicies.delete": { namespace: "platform", name: "package-mirrors" },
    "sandboxTemplates.list": {},
  
@@ -1973,11 +3043,12 @@ index 56efadca..0c899e7a 100644
 +  // One nothing else here reads: the sweep is concurrent.
 +  "sandboxes.delete": { id: "f09b6e71-4a5c-4d82-b3e4-5f6a7b8c9d04" },
 +  "sandboxes.startDesktop": { id: "3d5f8a12-7c44-4e0b-9b1a-6f2e0c8d4a01" },
++  "sandboxes.setDesktopControl": { id: "3d5f8a12-7c44-4e0b-9b1a-6f2e0c8d4a01", owner: "human" as const },
 +
    "agentInstances.rename": {
  
      id: "6f1c9d20-1b7a-4a1e-9a3f-2c0d8e5b1a44",
-@@ -360,6 +372,55 @@ describe("the fixture backend", () => {
+@@ -360,6 +373,66 @@ describe("the fixture backend", () => {
      expect(all.length).toBeGreaterThan(scoped.length);
    });
  
@@ -2019,6 +3090,17 @@ index 56efadca..0c899e7a 100644
 +     * The guest services learn which sandbox a call is for from metadata alone, so
 +     * these two only come out differently if the header reached the fake.
 +     */
++    it("records who is driving, and refuses an owner the script does not know", async () => {
++      await invoke("sandboxes.setDesktopControl", { id: READY_DESKTOP, owner: "human" });
++      expect(mockDesktopOwner(READY_DESKTOP)).toBe("human");
++      await invoke("sandboxes.setDesktopControl", { id: READY_DESKTOP, owner: "agent" });
++      expect(mockDesktopOwner(READY_DESKTOP)).toBe("agent");
++      await expect(
++        invoke("sandboxes.setDesktopControl", { id: READY_DESKTOP, owner: "nobody" as "agent" }),
++      ).rejects.toThrow(/exited with code 2/);
++      // Three commands, each run to exit: a start and two polls half a second apart.
++    }, 15_000);
++
 +    it("starts the desktop in the sandbox named by the call's metadata", async () => {
 +      await expect(invoke("sandboxes.startDesktop", { id: READY_DESKTOP })).resolves.toBeUndefined();
 +      await expect(
@@ -2089,7 +3171,7 @@ index b1ac819b..97c16dfe 100644
 +  markDeleted(sandboxKey(id));
 +}
 diff --git a/ui/src/mocks/transport.ts b/ui/src/mocks/transport.ts
-index e0f0621e..282b89f2 100644
+index e0f0621e..579f4261 100644
 --- a/ui/src/mocks/transport.ts
 +++ b/ui/src/mocks/transport.ts
 @@ -90,6 +90,9 @@ import { ToolService } from "@/generated/kagent/api/v1/tools_pb";
@@ -2112,7 +3194,7 @@ index e0f0621e..282b89f2 100644
    allModels,
    allPromptDetails,
    allPromptSummaries,
-@@ -1881,3 +1887,146 @@ on(SandboxTemplateService.method.listSandboxTemplates, (input, call) => {
+@@ -1881,3 +1887,171 @@ on(SandboxTemplateService.method.listSandboxTemplates, (input, call) => {
        })),
    };
  });
@@ -2227,8 +3309,32 @@ index e0f0621e..282b89f2 100644
 +  return sandbox;
 +}
 +
-+/** Started processes by id, each with the sandbox it runs in. */
-+const mockProcesses = new Map<string, { sandboxId: string; command: string[]; polls: number }>();
++/** Started processes by id, each with the sandbox it runs in and how it will exit. */
++const mockProcesses = new Map<string, { sandboxId: string; command: string[]; polls: number; exitCode: number }>();
++
++/** Who `desktop-control` last said is driving each sandbox's desktop. Agent until told otherwise. */
++const desktopOwners = new Map<string, string>();
++
++/** Who is driving a fixture sandbox's desktop, for a test to read back. */
++export function mockDesktopOwner(sandboxId: string): string {
++  return desktopOwners.get(sandboxId) ?? "agent";
++}
++
++/**
++ * What a command does and exits with, for the two the UI runs.
++ *
++ * `desktop-control` is modelled because its effect is the point of calling it; any
++ * other command "succeeds" without doing anything, which is all a lifecycle fake
++ * can honestly claim.
++ */
++function runMockCommand(sandboxId: string, command: readonly string[]): number {
++  if (command[0] !== "desktop-control") return 0;
++  const owner = command[1];
++  if (owner === "status") return 0;
++  if (owner !== "human" && owner !== "agent") return 2;
++  desktopOwners.set(sandboxId, owner);
++  return 0;
++}
 +
 +/*
 + * Only the lifecycle is faked. Nothing runs, and in particular no desktop starts:
@@ -2239,7 +3345,8 @@ index e0f0621e..282b89f2 100644
 +  const sandbox = guestSandbox(call);
 +  if (input.command.length === 0) throw new ConnectError("command is required", Code.InvalidArgument);
 +  const processId = randomId();
-+  mockProcesses.set(processId, { sandboxId: sandbox.id, command: input.command, polls: 0 });
++  const exitCode = runMockCommand(sandbox.id, input.command);
++  mockProcesses.set(processId, { sandboxId: sandbox.id, command: input.command, polls: 0, exitCode });
 +  return { processId, command: input.command, pid: 4242, state: ProcessState.RUNNING };
 +});
 +
@@ -2256,9 +3363,117 @@ index e0f0621e..282b89f2 100644
 +    command: started.command,
 +    pid: 4242,
 +    state: exited ? ProcessState.EXITED : ProcessState.RUNNING,
-+    exitCode: 0,
++    exitCode: exited ? started.exitCode : 0,
 +  };
 +});
+diff --git a/ui/src/pages/AgentConversationPage.tsx b/ui/src/pages/AgentConversationPage.tsx
+index ce03cddc..b6b64331 100644
+--- a/ui/src/pages/AgentConversationPage.tsx
++++ b/ui/src/pages/AgentConversationPage.tsx
+@@ -1,7 +1,7 @@
+-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
++import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+ import { useHref, useLocation, useNavigate, useParams } from "react-router-dom";
+ import { Alert, Button, Tooltip } from "antd";
+-import { FileText, Share2 } from "lucide-react";
++import { FileText, Monitor, Share2 } from "lucide-react";
+ import { useTheme } from "@emotion/react";
+ import toast from "react-hot-toast";
+ import { ConversationComposer, type ConversationComposerHandle } from "@/components/conversation/ConversationComposer";
+@@ -38,6 +38,10 @@ import { handOffFirstMessage, takeFirstMessage, type FirstMessage } from "@/api/
+ import { useExtensionAgentLinks } from "@/appExtensions/hooks";
+ import { agentUrl } from "@/components/agent/agentUrl";
+ import { isMockMode } from "@/api/config";
++import { useDesktopSandboxes } from "@/components/sandbox-desktop/useDesktopSandboxes";
++
++// Loaded when somebody opens it: the desktop is not part of reading a conversation.
++const ConversationDesktopPanel = lazy(() => import("@/components/sandbox-desktop/ConversationDesktopPanel"));
+ 
+ /**
+  * What the not-ready alert says about a conversation that cannot take a message.
+@@ -166,6 +170,19 @@ export function AgentConversationPage() {
+   }, [conversation.messages]);
+ 
+   const [isSharing, setSharing] = useState(false);
++  /*
++   * The desktop of a sandbox, beside the conversation.
++   *
++   * Open is held against the conversation it was opened in, as the saved marks below
++   * are and for the same reason: moving to another conversation must not carry an open
++   * desktop along, and reading it this way needs no effect to close it.
++   *
++   * Only on this page. The shared page (`SharedAgentPage`) is a different component
++   * and deliberately has none of this: a share grants a conversation, not a sandbox.
++   */
++  const desktops = useDesktopSandboxes();
++  const [desktopOpenIn, setDesktopOpenIn] = useState<string>();
++  const isDesktopOpen = id !== undefined && desktopOpenIn === id;
+   const [isShowingDetails, setShowingDetails] = useState(false);
+ 
+   const invalidateConversations = useInvalidateConversations();
+@@ -569,6 +586,35 @@ export function AgentConversationPage() {
+                     css={iconControlStyles(theme)}
+                   />
+                 </Tooltip>
++                {/* Disabled with the reason rather than hidden: a control that comes and
++                    goes with a poll reads as a page that cannot make up its mind. It
++                    enables itself when a sandbox with a desktop is ready, because the
++                    sandbox list re-reads on an interval. */}
++                <Tooltip
++                  placement="right"
++                  title={
++                    isDesktopOpen
++                      ? "Close the desktop"
++                      : desktops.sandboxes.length > 0
++                        ? "Show a sandbox's desktop beside this conversation"
++                        : desktops.error
++                          ? `Could not find out whether you have a desktop sandbox: ${desktops.error.message}`
++                          : "No desktop to show yet. This turns on once you have a running sandbox whose template has a desktop."
++                  }
++                >
++                  <Button
++                    type="text"
++                    size="small"
++                    icon={<Monitor size={16} aria-hidden />}
++                    onClick={() => setDesktopOpenIn(isDesktopOpen ? undefined : id)}
++                    // Closing is always allowed: the last sandbox can expire with the panel open.
++                    disabled={!isDesktopOpen && desktops.sandboxes.length === 0}
++                    aria-label="Desktop"
++                    aria-pressed={isDesktopOpen}
++                    data-testid="conversation-desktop-toggle"
++                    css={iconControlStyles(theme)}
++                  />
++                </Tooltip>
+                 </>
+               ) : null
+             }
+@@ -728,7 +774,17 @@ export function AgentConversationPage() {
+           </div>
+         </section>
+ 
+-        {/* What the agent is, beside what it said. Its contents wait for the instance read; the column does not. */}
++        {/* In place of the agent panel rather than beside it: the conversation needs
++            the width more than it needs both. Unmounting it is what disconnects. */}
++        {isDesktopOpen ? (
++          <Suspense fallback={null}>
++            <ConversationDesktopPanel
++              messages={conversation.messages}
++              onClose={() => setDesktopOpenIn(undefined)}
++            />
++          </Suspense>
++        ) : (
++        /* What the agent is, beside what it said. Its contents wait for the instance read; the column does not. */
+         <AgentContextAside ready={Boolean(instance.data ?? listedAgent)} unavailable={Boolean(instance.error)}>
+           {instance.data ? (
+             <AgentContextPanel
+@@ -744,6 +800,7 @@ export function AgentConversationPage() {
+             />
+           ) : null}
+         </AgentContextAside>
++        )}
+       </div>
+ 
+       <ConversationDetailsModal
 diff --git a/ui/src/pages/sandboxes/NewSandboxDialog.tsx b/ui/src/pages/sandboxes/NewSandboxDialog.tsx
 new file mode 100644
 index 00000000..87c9b463
@@ -2419,10 +3634,10 @@ index 00000000..87c9b463
 +}
 diff --git a/ui/src/pages/sandboxes/SandboxDesktopPage.tsx b/ui/src/pages/sandboxes/SandboxDesktopPage.tsx
 new file mode 100644
-index 00000000..6a5a0f0e
+index 00000000..60c8ed95
 --- /dev/null
 +++ b/ui/src/pages/sandboxes/SandboxDesktopPage.tsx
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,102 @@
 +import { Alert, Button, Space, Spin } from "antd";
 +import { ArrowLeft } from "lucide-react";
 +import { Link, useParams } from "react-router-dom";
@@ -2510,7 +3725,8 @@ index 00000000..6a5a0f0e
 +      <Alert type="warning" showIcon title="No desktop for this sandbox" description={reason} data-testid="sandbox-desktop-unavailable" />
 +    ) : (
 +      // Keyed by sandbox, so following a link to another one starts from scratch.
-+      <DesktopSession key={sandbox.data.id} sandboxId={sandbox.data.id} />
++      // Driving from the start: somebody who opened this page came to use the desktop.
++      <DesktopSession key={sandbox.data.id} sandboxId={sandbox.data.id} initialMode="driving" />
 +    );
 +  }
 +

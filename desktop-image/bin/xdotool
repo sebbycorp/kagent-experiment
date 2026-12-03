@@ -1,0 +1,16 @@
+#!/bin/sh
+# Wrapper ahead of /usr/bin/xdotool on PATH. Synthetic input is refused while a
+# person is driving the desktop, so the agent and the person do not fight over
+# the mouse. Read-only subcommands still work, so the agent can keep looking.
+marker="${DESKTOP_STATE_DIR:-/tmp/desktop}/human-control"
+if [ -e "$marker" ]; then
+  case "${1:-}" in
+    search|getactivewindow|getwindowname|getwindowgeometry|getwindowpid|getmouselocation|getdisplaygeometry|get_desktop|get_num_desktops|version|help|"") ;;
+    *)
+      echo "desktop-control: a person is driving this desktop, so input was NOT sent." >&2
+      echo "Stop, tell the user, and ask them to switch the desktop back to Watching (or hand back) before you continue." >&2
+      exit 75
+      ;;
+  esac
+fi
+exec /usr/bin/xdotool "$@"

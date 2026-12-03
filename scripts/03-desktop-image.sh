@@ -17,6 +17,7 @@ step "Pin $digest in $(basename "$manifest")"
 sed -i.bak -E "s|(image: ).*sandbox-desktop@sha256:[0-9a-f]{64}|\1${DESKTOP_IMAGE_REPO}@${digest}|" "$manifest" && rm -f "$manifest.bak"
 
 step "Apply the SandboxTemplate and wait for its golden snapshot"
+k apply -f "$LAB_ROOT/manifests/egresspolicy-github.yaml"
 k apply -f "$manifest"
 k -n kagent wait sandboxtemplate/desktop --for=condition=Ready --timeout=10m
 k -n kagent get sandboxtemplate desktop

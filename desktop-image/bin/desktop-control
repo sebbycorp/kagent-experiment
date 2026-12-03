@@ -1,0 +1,15 @@
+#!/bin/sh
+# Who has the mouse and keyboard: a person in the browser, or the agent.
+#   desktop-control human    a person is driving; the agent's input is refused
+#   desktop-control agent    hand back to the agent
+#   desktop-control status   print "human" or "agent"
+#
+# The marker is a file in /tmp, so it resets to "agent" when the sandbox is
+# resumed. The xdotool wrapper beside this script is what enforces it.
+marker="${DESKTOP_STATE_DIR:-/tmp/desktop}/human-control"
+case "${1:-status}" in
+  human) mkdir -p "$(dirname "$marker")" && date -u +%Y-%m-%dT%H:%M:%SZ > "$marker" && echo human ;;
+  agent) rm -f "$marker" && echo agent ;;
+  status) if [ -e "$marker" ]; then echo human; else echo agent; fi ;;
+  *) echo "usage: desktop-control human|agent|status" >&2; exit 2 ;;
+esac

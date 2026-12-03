@@ -2,7 +2,7 @@
 
 Base: `kagent-dev/kagent` `main` at `a34958f3`. Full diff:
 [`patches/kagent-sandbox-desktop.patch`](../patches/kagent-sandbox-desktop.patch)
-(34 files, +2299/−10, most of it UI, fixtures and `yarn.lock`). The patch is not
+(43 files, +3417/−14, most of it UI, fixtures and `yarn.lock`). The patch is not
 committed or pushed anywhere; it exists only in this repository.
 
 ## feat(sandbox): relay a sandbox desktop to the browser over WebSocket
@@ -46,13 +46,16 @@ origin; `404` not the caller's sandbox; `409` not ready, suspended or expired;
 | Feature gate | "Open desktop" is offered only for a `READY` sandbox whose template has `kagent.dev/desktop: "true"`. The desktop page re-checks this for typed URLs. |
 | Mock mode | Fakes and fixtures for the new operations, and the desktop page states that there is no desktop in mock mode rather than pretending. |
 | `vite.config.ts` | `ws: true` on the dev server's `/api` proxy. |
+| Take-over toggle | `DesktopSession` has Watching / I'm driving. It sets noVNC's `viewOnly` and calls the new `sandboxes.setDesktopControl` operation, which runs `desktop-control human` or `desktop-control agent` in the sandbox. Hands back on disconnect, dropped connection and unmount. |
+| Clipboard | Paste to desktop (`rfb.clipboardPasteFrom`, with a text-box fallback when the browser refuses clipboard read) and Copy from desktop (RFB `clipboard` event). |
+| Chat panel | `ConversationDesktopPanel`, lazy-loaded from a monitor icon on `AgentConversationPage`. Picks the sandbox by scanning the transcript (text and tool payloads) for the caller's desktop sandbox IDs, else the newest; has a picker. Takes two thirds of the width beside the chat. Not on the shared-conversation page. |
 
 ### Test plan
 
 - [x] `go test ./core/internal/sandboxdesktop/ ./core/internal/substrate/ ./core/internal/service/sandbox/ ./api/...`
 - [x] `go vet` on the changed packages
 - [x] `yarn typecheck`, `yarn lint` (0 errors), `yarn build`
-- [x] `yarn test` (1311 tests; needs `NODE_OPTIONS=--no-experimental-webstorage` on Node 26)
+- [x] `yarn test` (1335 tests; needs `NODE_OPTIONS=--no-experimental-webstorage` on Node 26)
 - [x] Manual, on Kind: raw WebSocket probe through nginx and direct; 426/403/404/409 cases; browser create → Open desktop → type into xterm
 - [ ] `make -C go lint`, `make -C go e2e`, `make helm-test` (not run)
 - [ ] Auth modes other than `insecure` (not run)
