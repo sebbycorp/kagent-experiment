@@ -404,6 +404,21 @@ to give it eyes and hands. Speaking RFB from the agent would mean a VNC client
 inside the harness and a second consumer of the relay. The cost is speed: every
 look and every click is a separate tool call.
 
+### Why Chromium, and why one launcher
+
+Google Chrome has no Linux ARM build, so on an Apple Silicon host the browser is
+Chromium, the same engine. Its own sandbox cannot start under gVisor as an
+unprivileged user, so it runs with `--no-sandbox`; the kagent sandbox is the
+isolation boundary.
+
+Everything that opens the browser, whether a click on the bar, the right-click
+menu or the agent, goes through one script, `lab-browser`. The first call starts
+Chromium; a later call hands its URL to the running window as a new tab and
+exits. That is what lets a person and an agent share one browser, with its tabs
+and logins, instead of the agent failing or starting a second copy. The script
+also keeps the profile on the durable volume, clears the profile lock a suspend
+leaves behind, and imports kagent's egress certificate before the first start.
+
 ### Why the take-over lock lives in the image
 
 kagent has no concept of "who is driving a desktop", and adding one means a new
