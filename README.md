@@ -8,7 +8,8 @@ it; and you decide who has the mouse.
 ![An agent conversation in kagent with the sandbox desktop beside it, showing Chromium on GitHub](docs/images/05-chat-panel.png)
 
 **Status: works end to end on Kind, lab quality.** Rebuilt from nothing and
-verified on 2026-12-03 against kagent `main` at `a34958f3` (v1.0.0-rc3-97) and
+verified on 2026-12-03 against kagent `main` at `a34958f3` (v1.0.0-rc3-97; the
+branch has since been rebased onto `83dab32e`, one CI-only commit later) and
 Substrate v1.1.0-alpha1, on an arm64 Mac with the gVisor sandbox class. See
 [what was verified](docs/findings.md#what-was-verified) and the
 [security review](docs/security.md) before using it for anything real.
@@ -137,7 +138,7 @@ is in **[docs/architecture.md](docs/architecture.md)**.
 
 The kagent changes are on the branch
 [`feat/sandbox-desktop-vnc`](https://github.com/sebbycorp/kagent/tree/feat/sandbox-desktop-vnc)
-of a fork, as signed-off commits on top of `a34958f3`, and as patches in
+of a fork, as signed-off commits on top of `83dab32e`, and as patches in
 [`patches/`](patches). No pull request has been opened against kagent.
 
 ## Documentation
@@ -168,7 +169,7 @@ make. Full walkthrough in the [setup guide](docs/setup-guide.md).
 ```bash
 # 1. kagent at the tested commit, with the patch applied
 git clone https://github.com/kagent-dev/kagent.git ~/src/kagent-vnc-lab/kagent
-cd ~/src/kagent-vnc-lab/kagent && git checkout a34958f3
+cd ~/src/kagent-vnc-lab/kagent && git checkout 83dab32e
 git apply /path/to/kagent-experiment/patches/kagent-sandbox-desktop.patch
 
 # 2. Cluster, Substrate, kagent (builds every image; about 15 minutes cold)

@@ -1,6 +1,6 @@
 # kagent changes (PR-style description)
 
-Base: `kagent-dev/kagent` `main` at `a34958f3`. Full diff:
+Base: `kagent-dev/kagent` `main` at `83dab32e`. Full diff:
 [`patches/kagent-sandbox-desktop.patch`](../patches/kagent-sandbox-desktop.patch)
 (most of it UI, fixtures, generated code and `yarn.lock`). The same change is
 on the branch [`feat/sandbox-desktop-vnc`](https://github.com/sebbycorp/kagent/tree/feat/sandbox-desktop-vnc)

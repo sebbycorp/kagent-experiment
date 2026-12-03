@@ -55,12 +55,18 @@ The scripts never change your current kubectl context. Every command names
 ```bash
 git clone https://github.com/kagent-dev/kagent.git ~/src/kagent-vnc-lab/kagent
 cd ~/src/kagent-vnc-lab/kagent
-git checkout a34958f3
+git checkout 83dab32e
 git apply <this-repo>/patches/kagent-sandbox-desktop.patch
 ```
 
 `patches/controller-only.patch` and `patches/ui-only.patch` are the same change
 split in two, for reading.
+
+Or skip the patch and use the branch that carries the same commits:
+
+```bash
+git clone -b feat/sandbox-desktop-vnc https://github.com/sebbycorp/kagent.git ~/src/kagent-vnc-lab/kagent
+```
 
 ## Phase 1: cluster and base install
 

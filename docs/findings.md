@@ -4,6 +4,8 @@
 
 All on one machine (macOS arm64, Docker Desktop), Kind cluster `kagent-vnc`,
 kagent `a34958f3` plus the patch, Substrate v1.1.0-alpha1, gVisor sandbox class,
+(the branch was later rebased onto `83dab32e`, which adds one CI-only commit;
+it builds and passes unit tests there but the lab was not redeployed from it),
 on 2026-12-03.
 
 | # | Claim | How it was checked | Result |
