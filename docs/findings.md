@@ -10,10 +10,12 @@ v1.1.0, gVisor sandbox class, macOS arm64.
 | Install, template, desktop, raw probe, `status.sh` (scripts 01 to 05) | Pass; script 01 took 6 min 12 s with the Kind cluster already created |
 | In Chromium: create a desktop, open it, type into a terminal, Watching / I'm driving | Pass |
 | Agent input refused while a person drives | Pass (exit 75) |
-| The driving claim lapses after the browser is closed | Pass: `human` at 2.5 minutes, `agent` when next checked at 3.4 |
+| The driving claim lapses after the browser is closed | Pass, twice. Checked every 15 s the second time: `human` at 2 min 44 s, `agent` at 2 min 59 s |
 | Desktop panel beside a conversation; Conversation details dialog | Pass |
 | 426 plain GET, 403 foreign origin and other port, 404 other user, 409 suspended | Pass |
-| Suspend and resume keep `/data/workspace`; the desktop restarts | Pass |
+| Suspend and resume keep `/data/workspace`; opening the desktop in the UI starts it again | Pass, 2.9 s to picture |
+| A desktop page left open across a suspend and resume | Shows Disconnected and stays that way; Reconnect brings the desktop back in 2.3 s |
+| Connecting to the relay after a resume, without the UI | `502` until `start-desktop.sh` is run, as designed |
 | GitHub reachable, example.com not | Pass |
 | `desktop-operator` and the example agent become Ready | Pass |
 | Unit tests: affected Go packages, all 1693 UI tests, 442 Helm tests | Pass |
@@ -26,8 +28,8 @@ an agent acts, sees the screen, or is held to an access list. Run
 | Time | Before | Now |
 | --- | --- | --- |
 | Script 01 | about 15 min, cluster creation included | 6 min 12 s, after about 1 min to create the cluster |
-| Open a new desktop, click to picture | 6.8 s | 2.3 s |
-| Reconnect to a running desktop | 5.1 s | 0.7 to 1.5 s |
+| Open a new desktop, click to picture | 6.8 s | 2.3 to 2.8 s |
+| Reconnect to a running desktop | 5.1 s | 0.7 to 1.6 s |
 | Desktop image, compressed | 475 MB | 447 MB |
 
 ## What was verified before, on 1.0.0-rc3
@@ -258,7 +260,7 @@ and was not.
 | No VNC password; `x11vnc -nopw` | Lab. The only route to 6080 is through the controller, which checks ownership | Keep it that way, or generate a per-sandbox password the controller injects |
 | kagent runs in `insecure` auth mode | Default of the dev install: identity is a header or `admin@kagent.dev` | Test with trusted-proxy/OIDC before any shared use |
 | Bearer-token UIs cannot authenticate | Browsers cannot set headers on a WebSocket; only cookies and the URL are available | A short-lived, single-use ticket: the UI fetches it over gRPC and passes it in the WebSocket URL |
-| Suspend/resume stops the desktop | Sandbox snapshots are volumes-only; resume starts a fresh guest. Verified: `/data` persisted, `/tmp` and all processes did not, relay returned `503` until the desktop was restarted | Nothing in the relay; the UI re-runs the start script on open. Unsaved GUI state is lost by design |
+| Suspend/resume stops the desktop | Sandbox snapshots are volumes-only; resume starts a fresh guest. Verified: `/data` persisted, `/tmp` and all processes did not, relay returned `503` (`502` when repeated on 1.1.1) until the desktop was restarted | Nothing in the relay; the UI re-runs the start script on open and on Reconnect. Unsaved GUI state is lost by design |
 | The viewer drops when the sandbox is suspended or expires | The actor is gone | Show the sandbox state next to the viewer and offer Resume |
 | Desktop processes may hit the guest's limits | The start script detaches them, but the guest's process timeout (1 h default) and 10-process cap apply to tracked processes | Verify over a multi-hour session; if needed, have the guest exempt detached daemons |
 | CONNECT port 8444 is hard-coded | No config field; it is derived from `substrate.routerUrl`'s host | Add `substrate.routerConnectUrl` to the config proto and Helm values |
