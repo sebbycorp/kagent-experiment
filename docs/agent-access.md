@@ -8,7 +8,7 @@ from kagent to do it. Verified on 2026-12-03 with an OpenAI model.
 ```mermaid
 flowchart LR
     U["Person"] -- "chat" --> A["desktop-operator agent"]
-    U -- "Open desktop (noVNC)" --> C["kagent controller"]
+    U -- "Open a desktop (noVNC)" --> C["kagent controller"]
     A -- "MCP: start_sandbox_process,<br/>read_sandbox_file" --> C
     C --> S["Sandbox"]
     subgraph S["Sandbox"]
@@ -90,7 +90,7 @@ person access.
 
 How to set it, at creation only (it cannot be changed afterwards):
 
-- **UI:** New sandbox, then Agent access.
+- **UI:** New desktop, then Agent access.
 - **CLI:** `kagent sandbox create desktop --request-id ID --agent desktop-operator`
   (repeat `--agent`), or `--private` for no agents.
 - **An agent:** `create_sandbox` with `private: true` makes a sandbox only that
@@ -132,7 +132,7 @@ one or the one restricted to the other agent. A sandbox an agent created with
 
 A sandbox belongs to one identity. An agent calling the sandbox tools acts as
 the person talking to it, so it lists and uses that person's sandboxes, and a
-sandbox it creates shows up on that person's Sandboxes page. That is what makes
+sandbox it creates shows up on that person's Desktops page. That is what makes
 "watch the agent work" possible. In this lab everyone is `admin@kagent.dev`
 (insecure auth mode); with real authentication, check that the harness
 propagates the caller's identity to MCP before relying on this.

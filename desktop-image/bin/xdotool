@@ -10,7 +10,6 @@
 #
 # This is a convention, not a security boundary: the agent runs as the same
 # user and could call /usr/bin/xdotool directly. It stops the normal path.
-marker=/tmp/desktop/human-control
 
 refuse() {
   echo "desktop-control: a person is driving this desktop, so input was NOT sent." >&2
@@ -18,7 +17,7 @@ refuse() {
   exit 75
 }
 
-if [ -e "$marker" ]; then
+if [ "$(/usr/local/bin/desktop-control status)" = human ]; then
   case "${1:-}" in
     search|getactivewindow|getwindowfocus|getwindowname|getwindowclassname|getwindowgeometry|getwindowpid|getmouselocation|getdisplaygeometry|get_desktop|get_num_desktops|get_desktop_for_window|get_desktop_viewport|version|help|--version|--help) ;;
     *) refuse ;;

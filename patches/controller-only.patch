@@ -606,10 +606,10 @@ index 30dd2168..310e56a4 100644
  			NumServices:   1,
  		},
 diff --git a/go/api/v1alpha3/sandboxtemplate_types.go b/go/api/v1alpha3/sandboxtemplate_types.go
-index 0b563f70..0ded5d3d 100644
+index cdca6e15..bcfc3aed 100644
 --- a/go/api/v1alpha3/sandboxtemplate_types.go
 +++ b/go/api/v1alpha3/sandboxtemplate_types.go
-@@ -11,6 +11,12 @@ import (
+@@ -10,6 +10,12 @@ import (
  
  const SandboxTemplateKind = "SandboxTemplate"
  
@@ -1788,7 +1788,7 @@ index 00000000..ea8e7e49
 +	})
 +}
 diff --git a/go/core/pkg/app/app.go b/go/core/pkg/app/app.go
-index 012f9f7c..cd1b9c9a 100644
+index 9ed76ce4..0b4e95e5 100644
 --- a/go/core/pkg/app/app.go
 +++ b/go/core/pkg/app/app.go
 @@ -44,6 +44,7 @@ import (
@@ -1807,7 +1807,7 @@ index 012f9f7c..cd1b9c9a 100644
  	"github.com/kagent-dev/kagent/go/core/internal/service/agentidentity"
  	"github.com/kagent-dev/kagent/go/core/internal/service/bootstrap"
  	"github.com/kagent-dev/kagent/go/core/internal/service/checkpoint"
-@@ -436,7 +438,14 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
+@@ -446,7 +448,14 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
  	if err := manager.Add(preparation); err != nil {
  		return err
  	}
@@ -1823,7 +1823,7 @@ index 012f9f7c..cd1b9c9a 100644
  		DefaultTTL: cfg.GetSandboxes().GetDefaultTtl().AsDuration(), MaxTTL: cfg.GetSandboxes().GetMaxTtl().AsDuration(), ExpirationPollInterval: cfg.GetSandboxes().GetExpirationInterval().AsDuration()})
  	if err != nil {
  		return err
-@@ -476,6 +485,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
+@@ -486,6 +495,7 @@ func Run(ctx context.Context, input *configv1.ControllerConfig, opts Options) er
  	}
  	mux.Handle("/mcp", otelhttp.NewHandler(auth.AuthnMiddleware(authenticator)(mcpHandler), "/mcp"))
  	mux.Handle(a2agateway.HTTPPathPrefix, otelhttp.NewHandler(a2agateway.NewHTTPHandler(gateway, authenticator, store), a2agateway.HTTPPathPrefix))

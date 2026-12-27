@@ -13,11 +13,12 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         # X server with no display hardware, and the VNC server that exports it
         xvfb x11vnc \
-        # WebSocket-to-TCP bridge, plus noVNC's static client for standalone use
-        websockify novnc \
+        # WebSocket-to-TCP bridge. The noVNC client is in the kagent UI, not here:
+        # Debian's novnc package would add Node.js and 90 MB nothing uses.
+        websockify \
         # Window manager. hsetroot is the wallpaper setter fluxbox looks for;
         # without one it opens an error dialog at start.
-        fluxbox hsetroot x11-apps x11-utils xauth fonts-dejavu-core \
+        fluxbox hsetroot x11-utils xauth fonts-dejavu-core \
         # The three things on the desktop: terminal, browser, file manager
         xterm chromium pcmanfm \
         # certutil, so the browser can be told to trust kagent's egress gateway
@@ -38,7 +39,7 @@ RUN apt-get update \
         #   data and files
         jq ripgrep tree file zip unzip \
         #   languages and build basics
-        python3 python3-pip python3-venv python3-tk make \
+        python3 python3-pip python3-venv make \
         #   shell and process tools
         bash bash-completion procps htop iproute2 \
     && rm -rf /var/lib/apt/lists/*

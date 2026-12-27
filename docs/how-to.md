@@ -55,7 +55,7 @@ looked at but not exercised.
 A sandbox cannot be created from YAML: it is not a Kubernetes resource. Use the
 UI, the CLI, or the agent itself. Its access is chosen once, at creation.
 
-| You want | UI: New sandbox → Agent access | CLI |
+| You want | UI: New desktop → Agent access | CLI |
 | --- | --- | --- |
 | Any of your agents can use it | All my agents | `kagent sandbox create desktop --request-id ID` |
 | Only certain agents | Only chosen agents, pick them | `... --agent my-agent` (repeat `--agent`) |
@@ -65,8 +65,8 @@ You can always open your own sandbox, whatever the setting.
 
 ### In the UI
 
-Sandboxes → **New sandbox** → template `kagent/desktop` → **Agent access** →
-Create → **Open desktop**.
+Desktops → **New desktop** → template `kagent/desktop` → **Agent access** →
+Create → **Open**.
 
 ### With the CLI
 

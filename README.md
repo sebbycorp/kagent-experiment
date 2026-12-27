@@ -1,24 +1,24 @@
-# kagent sandbox desktop — lab
+# kagent desktops — lab
 
-A working lab that gives kagent **standalone sandboxes** a graphical desktop that
-a person and an AI agent can share. You open the desktop in the kagent UI, beside
+A working lab that gives kagent **desktops**: graphical Linux machines that a
+person and an AI agent can share. You open one from the Desktops page in the kagent UI, or beside
 your conversation with an agent; the agent sees the same screen and can drive
 it; and you decide who has the mouse.
 
-![An agent conversation in kagent with the sandbox desktop beside it, showing Chromium on GitHub](docs/images/05-chat-panel.png)
+![An agent conversation in kagent with a desktop beside it, showing Chromium on GitHub](docs/images/05-chat-panel.png)
 
 **Status: works end to end on Kind, lab quality.** Rebuilt from nothing and
-verified on 2026-12-03 against kagent `main` at `a34958f3` (v1.0.0-rc3-97; the
-branch has since been rebased onto `83dab32e`, one CI-only commit later) and
-Substrate v1.1.0-alpha1, on an arm64 Mac with the gVisor sandbox class. See
-[what was verified](docs/findings.md#what-was-verified) and the
+verified on 2026-12-27 against kagent v1.1.1 and Substrate v1.1.0, on an arm64
+Mac with the gVisor sandbox class. An agent driving a desktop with a real model
+was last run on 2026-12-03, on the version before 1.1.1. See
+[what was verified](docs/findings.md#rebuild-on-kagent-111) and the
 [security review](docs/security.md) before using it for anything real.
 
 ## What it does
 
 | Capability | In short |
 | --- | --- |
-| **Desktop in the browser** | A Linux desktop inside the sandbox, shown in the kagent UI through noVNC. Files, Browser (Chromium) and Terminal on the bottom bar |
+| **Desktop in the browser** | A Linux desktop, each in its own sandbox, shown in the kagent UI through noVNC. Files, Browser (Chromium) and Terminal on the bottom bar |
 | **Desktop in the chat** | The same desktop opens in a side panel beside any agent conversation |
 | **Agent access** | An agent sees the screen through screenshots and acts with synthetic mouse and keyboard input, using kagent's existing sandbox tools |
 | **Take over and hand back** | "Watching" or "I'm driving": while you drive, the agent's input is refused and it is told to wait |
@@ -26,6 +26,11 @@ Substrate v1.1.0-alpha1, on an arm64 Mac with the gVisor sandbox class. See
 | **Private or shared** | Each sandbox is shared with all your agents, or restricted to the agents you choose (or none) |
 | **Controlled network** | No outbound access by default; the lab allows GitHub only |
 | **Tools included** | vim, nano, git, `gh`, curl, wget, jq, ripgrep, Python with pip and venv, make |
+
+**Desktop or sandbox?** The UI says *desktop*. Underneath, a desktop is a kagent
+`Sandbox` whose template has a graphical screen, and kagent's own names are kept:
+the API, the CLI (`kagent sandbox`), the agent tools (`create_sandbox`) and the
+`SandboxTemplate` resource.
 
 ## Architecture
 
@@ -131,15 +136,15 @@ is in **[docs/architecture.md](docs/architecture.md)**.
 | Where | Change |
 | --- | --- |
 | kagent controller | The desktop relay endpoint; a tunnel dialer for the router; agent access on sandboxes; agents identified on the sandbox tools |
-| kagent UI | A Sandboxes page; the desktop viewer; the chat side panel; the agent access option |
+| kagent UI | A Desktops page; the desktop viewer; the chat side panel; the agent access option |
 | kagent API | One new message and two fields for sandbox agent access (additive) |
 | This repository | The desktop image, the `SandboxTemplate`, `EgressPolicy`, MCP server entry and agent, and the scripts |
 | Not changed | Substrate, the sandbox guest, CRDs, the database schema |
 
-The kagent changes are on the branch
+The kagent changes are the patches in [`patches/`](patches), on top of the `v1.1.1`
+tag. The branch
 [`feat/sandbox-desktop-vnc`](https://github.com/sebbycorp/kagent/tree/feat/sandbox-desktop-vnc)
-of a fork, as signed-off commits on top of `83dab32e`, and as patches in
-[`patches/`](patches). No pull request has been opened against kagent.
+of a fork holds the previous version, on `83dab32e`: no rename, no 1.1.1. No pull request has been opened against kagent.
 
 ## Documentation
 
@@ -169,10 +174,10 @@ make. Full walkthrough in the [setup guide](docs/setup-guide.md).
 ```bash
 # 1. kagent at the tested commit, with the patch applied
 git clone https://github.com/kagent-dev/kagent.git ~/src/kagent-vnc-lab/kagent
-cd ~/src/kagent-vnc-lab/kagent && git checkout 83dab32e
+cd ~/src/kagent-vnc-lab/kagent && git checkout v1.1.1
 git apply /path/to/kagent-experiment/patches/kagent-sandbox-desktop.patch
 
-# 2. Cluster, Substrate, kagent (builds every image; about 15 minutes cold)
+# 2. Cluster, Substrate, kagent (builds the controller and UI, pulls the rest)
 cd /path/to/kagent-experiment
 ./scripts/01-cluster-and-install.sh
 
@@ -181,11 +186,11 @@ cd /path/to/kagent-experiment
 
 # 4. Desktop image + SandboxTemplate, then a sandbox with the desktop started
 ./scripts/03-desktop-image.sh
-./scripts/04-sandbox.sh
+./scripts/04-desktop.sh
 
 # 5. Prove the relay without a browser, then use the UI
 ./scripts/05-probe.sh
-open http://localhost:18080/sandboxes      # click "Open desktop"
+open http://localhost:18080/desktops      # click "Open"
 
 # 6. Optional: an agent that operates the desktop (needs a real model key)
 export OPENAI_API_KEY=...                  # never commit it
@@ -204,7 +209,7 @@ export OPENAI_API_KEY=...                  # never commit it
   to the stock `kagent-api` is seen as you and sees every sandbox.
 - **The take-over lock is cooperative.** It blocks the agent's normal input
   tool; it is not a kagent permission, and closing the browser tab while driving
-  leaves the agent locked out until someone hands back.
+  keeps the agent waiting for up to three minutes.
 - **An agent on the default `kagent` harness cannot see screenshots** and will
   invent what is on screen. Use the Codex or Claude harness.
 - **The browser reaches GitHub only**, and runs with its own sandbox off.

@@ -294,7 +294,7 @@ A sandbox belongs to one identity. Every path above checks it:
   loads the sandbox **for the caller** and refuses anyone else (404).
 - An agent calling the sandbox tools acts as the person talking to it. That is
   why the agent finds the person's sandbox, and why a sandbox the agent creates
-  appears on that person's Sandboxes page.
+  appears on that person's Desktops page.
 - By default a sandbox is not tied to an agent: every agent the person talks to
   sees it. A sandbox can instead be restricted, at creation, to a list of
   agents. See [agent access](#agent-access) below.
@@ -355,7 +355,7 @@ Added to kagent by the patch in [`patches/`](../patches):
 | Relay handler | `go/core/internal/sandboxdesktop/handler.go` | `GET /api/sandboxes/{id}/vnc`: authenticates, checks the origin, and reverse-proxies one WebSocket over the tunnel |
 | Agent access | `proto/kagent/api/v1/sandboxes.proto`, `go/core/internal/service/sandbox/service.go`, `go/core/internal/runtimeauth/authorizer.go` | `agent_access` on a sandbox; the service resolves the calling Agent and applies it; verified agent callers may use sandboxes as far as their owner may |
 | Annotation key | `go/api/v1alpha3/sandboxtemplate_types.go` | `kagent.dev/desktop: "true"` marks a template as desktop-capable for the UI |
-| Sandboxes page | `ui/src/pages/sandboxes/` | List, create and delete sandboxes; open a desktop |
+| Desktops page | `ui/src/pages/desktops/` | List, create and delete sandboxes; open a desktop |
 | Desktop viewer | `ui/src/components/sandbox-desktop/` | noVNC session, Watching / I'm driving, clipboard, fullscreen |
 | Chat panel | `ui/src/components/sandbox-desktop/ConversationDesktopPanel.tsx` | The same viewer beside an agent conversation |
 
