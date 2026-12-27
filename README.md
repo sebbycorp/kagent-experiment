@@ -27,7 +27,8 @@ was last run on 2026-12-03, on the version before 1.1.1. See
 | **Agent access** | An agent sees the screen through screenshots and acts with synthetic mouse and keyboard input, using kagent's existing sandbox tools |
 | **Take over and hand back** | "Watching" or "I'm driving": while you drive, the agent's input is refused and it is told to wait |
 | **Copy and paste** | Text clipboard between your computer and the desktop, both ways; the agent can read and set it too |
-| **Private or shared** | Each sandbox is shared with all your agents, or restricted to the agents you choose (or none) |
+| **Private or shared** | Each sandbox is shared with all your agents, or restricted to the agents you choose (or none). Change it at any time |
+| **Lifetime you can extend** | Choose how long a desktop lives when you create it. It warns you ten minutes before it is deleted, with a button to add an hour |
 | **Controlled network** | No outbound access by default; the lab allows GitHub only |
 | **Tools included** | vim, nano, git, `gh`, curl, wget, jq, ripgrep, Python with pip and venv, make |
 
@@ -218,12 +219,10 @@ export OPENAI_API_KEY=...                  # never commit it
   invent what is on screen. Use the Codex or Claude harness.
 - **The browser reaches GitHub only**, and runs with its own sandbox off.
 - **Suspend and resume stop the desktop.** `/data` survives; processes do not.
-  The UI restarts the desktop when it is opened again; a page that was already
-  open needs Reconnect.
+  The page offers Resume, and starts the desktop again by itself after one.
 - **Bearer-token deployments cannot authenticate the desktop WebSocket**
   (browsers cannot set headers on one). Cookie or proxy authentication works.
 - **Fixed 1280x800 screen**, scaled in the browser; text-only clipboard; no audio.
-- **Agent access is fixed at creation**; there is no way to change it later.
 
 The full list, with what each would take to fix, is in
 [docs/findings.md](docs/findings.md#known-limitations).

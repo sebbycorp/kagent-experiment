@@ -14,11 +14,15 @@ v1.1.0, gVisor sandbox class, macOS arm64.
 | Desktop panel beside a conversation; Conversation details dialog | Pass |
 | 426 plain GET, 403 foreign origin and other port, 404 other user, 409 suspended | Pass |
 | Suspend and resume keep `/data/workspace`; opening the desktop in the UI starts it again | Pass, 2.9 s to picture |
-| A desktop page left open across a suspend and resume | Shows Disconnected and stays that way; Reconnect brings the desktop back in 2.3 s |
+| A desktop page left open across a suspend and resume | Says the desktop is suspended and offers Resume; connects by itself once it is resumed, from the page or elsewhere |
 | Connecting to the relay after a resume, without the UI | `502` until `start-desktop.sh` is run, as designed |
 | GitHub reachable, example.com not | Pass |
+| Change the lifetime and the agent access of a running desktop, in the UI and with `sandbox update`; another user gets `NotFound`, a deleted sandbox is refused | Pass |
+| Agents are refused `UpdateSandbox` and the desktop connection, and lose open calls with their access | Pass, in unit tests only: it needs an identified agent |
+| Expiry warning, and extending by an hour | Pass |
+| The connection drops while the desktop is open | Pass: reconnects by itself, 4.1 s with the VNC bridge killed |
 | `desktop-operator` and the example agent become Ready | Pass |
-| Unit tests: affected Go packages, all 1693 UI tests, 442 Helm tests | Pass |
+| Unit tests: affected Go packages, all 1706 UI tests, 442 Helm tests | Pass |
 
 **Not repeated on 1.1.1:** anything that needs a model, because no model key was
 available. That is rows 17 to 19, 25, 27, 31, 33, 34, 36, 37 and 39 below, where
@@ -274,7 +278,8 @@ and was not.
 | The browser runs with `--no-sandbox` | Chromium's sandbox needs kernel features gVisor does not give an unprivileged process | Acceptable inside a sandbox whose job is isolation; revisit on the microVM class |
 | Agents on the `kagent` harness cannot see the screen | That harness withholds tool images from the model | Use Codex or Claude harnesses; or pass images to the model in the Go ADK; or add OCR to the image for a text-only view |
 | Agent access can be sidestepped by an unidentified agent | An agent bound to the stock `kagent-api` server sends no identity; with authentication off the controller treats it as the user | Turn authentication on (untested here), or make the stock server send the header too, which changes how every agent's Session tools are authorized |
-| Agent access is fixed at creation | No update RPC was added | An `UpdateSandboxAccess` RPC and a store method |
+| Withdrawing an agent's access leaves its processes running | Its next call is refused and calls it has open end within five seconds, but what it started inside the sandbox carries on | Kill them when access is withdrawn |
+| A desktop cannot outlive the operator's maximum | 24 hours since creation by default (`sandboxes.maxTtl`); an extension past it is cut to it | Raising the limit, which kagent caps at 24 hours |
 | An identified agent cannot list templates | The authorizer allows it to read a named SandboxTemplate, not to list them. `list_sandbox_templates` was not tested on this path | Add a list scope for templates |
 | The take-over lock is cooperative | A marker file plus an `xdotool` wrapper in the image. The wrapper refuses chained subcommands, script files and stdin while a person drives (an earlier version checked only the first word and could be bypassed with `search ... type`). It still is not a security boundary: everything in the sandbox runs as one user, so a process can call `/usr/bin/xdotool` or remove the marker. kagent knows nothing about it | A real control lease in the sandbox service, enforced where input is injected |
 | A closed tab keeps the agent waiting for up to three minutes | Hand-back runs on disconnect, dropped connection and page leave, but not when the tab is killed. The claim then lapses: the viewer repeats it every 45 s and `desktop-control` ignores one older than three minutes | A control lease in the sandbox service |
