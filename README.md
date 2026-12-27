@@ -214,7 +214,8 @@ export OPENAI_API_KEY=...                  # never commit it
   invent what is on screen. Use the Codex or Claude harness.
 - **The browser reaches GitHub only**, and runs with its own sandbox off.
 - **Suspend and resume stop the desktop.** `/data` survives; processes do not.
-  The UI restarts the desktop when it is opened again.
+  The UI restarts the desktop when it is opened again; a page that was already
+  open needs Reconnect.
 - **Bearer-token deployments cannot authenticate the desktop WebSocket**
   (browsers cannot set headers on one). Cookie or proxy authentication works.
 - **Fixed 1280x800 screen**, scaled in the browser; text-only clipboard; no audio.
