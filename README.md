@@ -7,6 +7,10 @@ it; and you decide who has the mouse.
 
 ![An agent conversation in kagent with a desktop beside it, showing Chromium on GitHub](docs/images/05-chat-panel.png)
 
+![Creating a desktop in kagent, reaching GitHub from its terminal while example.com is blocked, opening Chromium, and switching between Watching and I'm driving](docs/images/06-demo.gif)
+
+*A person driving a new desktop, recorded on kagent 1.1.1. Waits are shortened.*
+
 **Status: works end to end on Kind, lab quality.** Rebuilt from nothing and
 verified on 2026-12-27 against kagent v1.1.1 and Substrate v1.1.0, on an arm64
 Mac with the gVisor sandbox class. An agent driving a desktop with a real model
