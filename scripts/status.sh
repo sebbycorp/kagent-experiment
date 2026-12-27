@@ -15,11 +15,11 @@ echo "Cluster ($KUBE_CONTEXT)"
 check "no pod is failing" bash -c "! kubectl --context $KUBE_CONTEXT get pods -A --no-headers | grep -Ev 'Running|Completed'"
 check "desktop SandboxTemplate is Ready" k -n kagent wait sandboxtemplate/desktop --for=condition=Ready --timeout=5s
 check "github EgressPolicy exists" k -n kagent get egresspolicy github
-check "UI answers on :$LAB_UI_PORT" curl -fsS -o /dev/null "http://localhost:${LAB_UI_PORT}/sandboxes"
+check "UI answers on :$LAB_UI_PORT" curl -fsS -o /dev/null "http://localhost:${LAB_UI_PORT}/desktops"
 
 echo "Sandbox"
 sandbox_id="$(cat "$LAB_ROOT/.sandbox-id" 2>/dev/null || true)"
-check "a sandbox id is recorded (run 04-sandbox.sh)" test -n "$sandbox_id"
+check "a sandbox id is recorded (run 04-desktop.sh)" test -n "$sandbox_id"
 check "sandbox is READY" bash -c "'$KAGENT_REPO/go/core/bin/kagent-local' --api-url http://localhost:${LAB_API_PORT} sandbox get '$sandbox_id' | grep -q RUNTIME_STATE_READY"
 check "desktop processes are running" in_sandbox 'for p in Xvfb fluxbox tint2 x11vnc websockify autocutsel; do pgrep -x "$p" >/dev/null || { echo "$p is not running; run start-desktop.sh"; exit 1; }; done'
 check "relay reaches VNC through the UI" bash -c "cd '$LAB_ROOT/scripts' && go run ./vnc-probe 'http://localhost:${LAB_UI_PORT}/api/sandboxes/${sandbox_id}/vnc'"

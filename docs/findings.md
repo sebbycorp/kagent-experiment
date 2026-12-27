@@ -1,6 +1,36 @@
 # Findings
 
-## What was verified
+## Rebuild on kagent 1.1.1
+
+On 2026-12-27, from an empty cluster: kagent v1.1.1 plus the patch, Substrate
+v1.1.0, gVisor sandbox class, macOS arm64.
+
+| Checked | Result |
+| --- | --- |
+| Install, template, desktop, raw probe, `status.sh` (scripts 01 to 05) | Pass; script 01 took 6 min 12 s with the Kind cluster already created |
+| In Chromium: create a desktop, open it, type into a terminal, Watching / I'm driving | Pass |
+| Agent input refused while a person drives | Pass (exit 75) |
+| The driving claim lapses after the browser is closed | Pass: `human` at 2.5 minutes, `agent` when next checked at 3.4 |
+| Desktop panel beside a conversation; Conversation details dialog | Pass |
+| 426 plain GET, 403 foreign origin and other port, 404 other user, 409 suspended | Pass |
+| Suspend and resume keep `/data/workspace`; the desktop restarts | Pass |
+| GitHub reachable, example.com not | Pass |
+| `desktop-operator` and the example agent become Ready | Pass |
+| Unit tests: affected Go packages, all 1693 UI tests, 442 Helm tests | Pass |
+
+**Not repeated on 1.1.1:** anything that needs a model, because no model key was
+available. That is rows 17 to 19, 25, 27, 31, 33, 34, 36, 37 and 39 below, where
+an agent acts, sees the screen, or is held to an access list. Run
+`scripts/07-agent.sh` with a key to repeat the core of it.
+
+| Time | Before | Now |
+| --- | --- | --- |
+| Script 01 | about 15 min, cluster creation included | 6 min 12 s, after about 1 min to create the cluster |
+| Open a new desktop, click to picture | 6.8 s | 2.3 s |
+| Reconnect to a running desktop | 5.1 s | 0.7 to 1.5 s |
+| Desktop image, compressed | 475 MB | 447 MB |
+
+## What was verified before, on 1.0.0-rc3
 
 All on one machine (macOS arm64, Docker Desktop), Kind cluster `kagent-vnc`,
 kagent `a34958f3` plus the patch, Substrate v1.1.0-alpha1, gVisor sandbox class,
@@ -19,7 +49,7 @@ on 2026-12-03.
 | 7 | Another user cannot open the desktop | Upgrade request with a different `X-User-Id` | `404` |
 | 8 | A cross-site page cannot open the desktop | Upgrade request with a foreign `Origin` | `403` |
 | 9 | Suspended sandbox | Upgrade request while suspended | `409` |
-| 10 | Browser flow: create sandbox in UI → Open desktop → GUI | Chromium driven by Playwright; screenshots in `docs/images/` | Pass |
+| 10 | Browser flow: create sandbox in UI → Open → GUI | Chromium driven by Playwright; screenshots in `docs/images/` | Pass |
 | 11 | The UI starts the desktop itself | Opened the desktop of a sandbox created seconds earlier in the UI, never exec'd into | Pass |
 | 12 | Keyboard input reaches the sandbox | Typed `echo ... > /data/workspace/from-browser.txt` in the browser, read the file back with `kagent sandbox exec` | Pass |
 | 13 | The session outlives the router's 60 s request timeout | Left the viewer open; still `Connected` and updating after about 110 s | Pass |
@@ -77,6 +107,14 @@ so it looks like a Node 26 incompatibility rather than something this change
 introduced, but a clean tree was not tested to confirm that.
 
 ## What was learned
+
+### A huge file limit made every connection slow
+
+x11vnc took more than four seconds to greet each viewer, and none of its options
+changed that. Its VNC library counts open files on every new connection by
+probing each descriptor number up to the process limit. The sandbox's limit is
+1,048,576, and under gVisor each probe is slow. `start-desktop.sh` starts x11vnc
+with a limit of 1,024, which cut the greeting from 4.2 s to 0.2 s.
 
 ### The connectivity already existed
 
@@ -204,9 +242,8 @@ restore on arm64; this design never restores GUI processes.)
 
 ### A fresh install cannot prepare sandboxes until the guest image is set
 
-`config.sandboxes.guestImage` is empty in the chart's defaults. `make build`
-builds and pushes the guest image, but nothing wires its digest into the
-install. `scripts/01-cluster-and-install.sh` does that.
+`config.sandboxes.guestImage` is empty in the chart's defaults. Nothing in
+kagent's Makefile wires a digest into the install. `scripts/01-cluster-and-install.sh` does that.
 
 ### Port-forwards die on every rollout
 
@@ -227,9 +264,8 @@ and was not.
 | CONNECT port 8444 is hard-coded | No config field; it is derived from `substrate.routerUrl`'s host | Add `substrate.routerConnectUrl` to the config proto and Helm values |
 | Desktop port 6080 and path `/websockify` are fixed | Deliberate, to avoid a general port proxy | A typed `spec.desktop.port` on SandboxTemplate if images need to differ |
 | Desktop capability is an annotation | Avoided a CRD change for the lab | A typed field (kagent's guide prefers typed fields for user-facing behaviour) |
-| Origin check compares hostnames only | nginx forwards `Host` without the port | Forward the full host, or compare against a configured public origin |
 | Fixed 1280x800, scaled client-side | x11vnc does not resize the X screen on request | TigerVNC (`Xvnc`) supports remote resize; then set `resizeSession` in noVNC |
-| No clipboard sync, no audio, no file drag-and-drop | Not built | noVNC has clipboard events; files can use the existing upload API |
+| No audio, no file drag-and-drop | Not built | Files can use the existing upload API |
 | One relay hop per viewer through the controller | Simple and keeps the controller as broker | Fine for a few sessions; for many, relay from a gateway instead of the API server |
 | No session metrics, tracing or audit log | The handler deliberately skips the request span (sessions are long) | Log open/close with user, sandbox and byte counts |
 | Egress is GitHub only | Lab choice. Everything else is blocked (verified) | Add origins to an `EgressPolicy` the template selects |
@@ -239,7 +275,7 @@ and was not.
 | Agent access is fixed at creation | No update RPC was added | An `UpdateSandboxAccess` RPC and a store method |
 | An identified agent cannot list templates | The authorizer allows it to read a named SandboxTemplate, not to list them. `list_sandbox_templates` was not tested on this path | Add a list scope for templates |
 | The take-over lock is cooperative | A marker file plus an `xdotool` wrapper in the image. The wrapper refuses chained subcommands, script files and stdin while a person drives (an earlier version checked only the first word and could be bypassed with `search ... type`). It still is not a security boundary: everything in the sandbox runs as one user, so a process can call `/usr/bin/xdotool` or remove the marker. kagent knows nothing about it | A real control lease in the sandbox service, enforced where input is injected |
-| A closed tab can strand the lock | Hand-back runs on disconnect, dropped connection and page leave, but not when the tab is killed | A heartbeat with expiry on the marker |
+| A closed tab keeps the agent waiting for up to three minutes | Hand-back runs on disconnect, dropped connection and page leave, but not when the tab is killed. The claim then lapses: the viewer repeats it every 45 s and `desktop-control` ignores one older than three minutes | A control lease in the sandbox service |
 | The chat-to-sandbox link is a guess | The panel scans the conversation for sandbox IDs and falls back to the newest desktop sandbox | A first-class association between a session and the sandboxes it uses |
 | Every conversation page polls the sandbox list | Needed to enable the Desktop button when a sandbox appears | Push or on-demand refresh |
 | Agent input is blind coordinates | xdotool clicks pixels; nothing confirms a click landed except the next screenshot | A purpose-built computer-use tool set (screenshot, click, type, scroll) exposed over MCP |

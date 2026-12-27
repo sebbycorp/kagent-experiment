@@ -1,23 +1,23 @@
 diff --git a/ui/package.json b/ui/package.json
-index afa33e94..1b1077f6 100644
+index 3bae64cb..46ce0456 100644
 --- a/ui/package.json
 +++ b/ui/package.json
 @@ -25,6 +25,7 @@
-     "@connectrpc/connect-web": "2.3.0",
+     "@connectrpc/connect-web": "2.4.1",
      "@emotion/react": "^11.14.0",
      "@monaco-editor/react": "^4.7.0",
 +    "@novnc/novnc": "1.7.0",
-     "antd": "^6.7.0",
-     "chart.js": "^4.6.1",
+     "antd": "^6.7.3",
+     "chart.js": "^4.6.3",
      "date-fns": "^4.4.0",
 @@ -52,6 +53,7 @@
      "@testing-library/react": "^16.3.3",
-     "@testing-library/user-event": "^14.6.10",
-     "@types/node": "^26.6.6",
+     "@testing-library/user-event": "^14.6.15",
+     "@types/node": "^26.6.12",
 +    "@types/novnc__novnc": "^1",
-     "@types/react": "^19.3.0",
+     "@types/react": "^19.3.3",
      "@types/react-dom": "^19.3.0",
-     "@vitejs/plugin-react": "^6.3.0",
+     "@vitejs/plugin-react": "^6.3.1",
 diff --git a/ui/src/api/client.ts b/ui/src/api/client.ts
 index 46d0ebaf..ce8dbb31 100644
 --- a/ui/src/api/client.ts
@@ -87,7 +87,7 @@ index 46d0ebaf..ce8dbb31 100644
        list: (options) =>
 diff --git a/ui/src/api/domain/sandboxes.test.ts b/ui/src/api/domain/sandboxes.test.ts
 new file mode 100644
-index 00000000..5174a164
+index 00000000..7c6295ed
 --- /dev/null
 +++ b/ui/src/api/domain/sandboxes.test.ts
 @@ -0,0 +1,153 @@
@@ -225,19 +225,19 @@ index 00000000..5174a164
 +  const two = { namespace: "analytics", name: "reporter" };
 +
 +  it.each([
-+    ["shared", { restricted: false, agents: [] }, "All agents", "Any agent you talk to can use this sandbox."],
-+    ["restricted to nobody", { restricted: true, agents: [] }, "Private", "No agent can use this sandbox. Only you can."],
++    ["shared", { restricted: false, agents: [] }, "All agents", "Any agent you talk to can use this desktop."],
++    ["restricted to nobody", { restricted: true, agents: [] }, "Private", "No agent can use this desktop. Only you can."],
 +    [
 +      "restricted to one agent",
 +      { restricted: true, agents: [one] },
 +      "1 agent",
-+      "Only this agent can use this sandbox: kagent/browser-agent. You can always use it yourself.",
++      "Only this agent can use this desktop: kagent/browser-agent. You can always use it yourself.",
 +    ],
 +    [
 +      "restricted to several",
 +      { restricted: true, agents: [one, two] },
 +      "2 agents",
-+      "Only these agents can use this sandbox: kagent/browser-agent, analytics/reporter. You can always use it yourself.",
++      "Only these agents can use this desktop: kagent/browser-agent, analytics/reporter. You can always use it yourself.",
 +    ],
 +  ])("words %s", (_case, access, label, description) => {
 +    expect(agentAccessLabel(access)).toBe(label);
@@ -246,10 +246,10 @@ index 00000000..5174a164
 +});
 diff --git a/ui/src/api/domain/sandboxes.ts b/ui/src/api/domain/sandboxes.ts
 new file mode 100644
-index 00000000..4212939b
+index 00000000..3ebe882a
 --- /dev/null
 +++ b/ui/src/api/domain/sandboxes.ts
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,171 @@
 +/**
 + * A standalone scratch environment, as `SandboxService` reports it.
 + *
@@ -332,10 +332,10 @@ index 00000000..4212939b
 +
 +/** The access as a sentence, naming the agents when there are any to name. */
 +export function agentAccessDescription(access: SandboxAgentAccess): string {
-+  if (!access.restricted) return "Any agent you talk to can use this sandbox.";
-+  if (access.agents.length === 0) return "No agent can use this sandbox. Only you can.";
++  if (!access.restricted) return "Any agent you talk to can use this desktop.";
++  if (access.agents.length === 0) return "No agent can use this desktop. Only you can.";
 +  const names = access.agents.map((agent) => `${agent.namespace}/${agent.name}`).join(", ");
-+  return `Only ${access.agents.length === 1 ? "this agent" : "these agents"} can use this sandbox: ${names}. You can always use it yourself.`;
++  return `Only ${access.agents.length === 1 ? "this agent" : "these agents"} can use this desktop: ${names}. You can always use it yourself.`;
 +}
 +
 +/**
@@ -385,6 +385,21 @@ index 00000000..4212939b
 +  return isDesktopCapable(templates?.find((template) => template.ref === sandbox.template));
 +}
 +
++/**
++ * Whether a sandbox belongs on the Desktops page, running or not.
++ *
++ * Only a template that is known and has no desktop rules a sandbox out. One whose
++ * template cannot be found (deleted since, or not readable) stays listed: this is the
++ * only page it could be deleted from, and hiding it would say it does not exist.
++ */
++export function belongsWithDesktops(
++  sandbox: Sandbox,
++  templates: readonly SandboxTemplate[] | undefined,
++): boolean {
++  const template = templates?.find((candidate) => candidate.ref === sandbox.template);
++  return template === undefined || isDesktopCapable(template);
++}
++
 +/** The name a reader gave it, or enough of the id to tell two apart. */
 +export function sandboxLabel(sandbox: Pick<Sandbox, "id" | "name">): string {
 +  return sandbox.name.trim() || sandbox.id.slice(0, 8);
@@ -407,7 +422,7 @@ index 00000000..4212939b
 +  return `in ${formatDistanceStrict(expiry, now)}`;
 +}
 diff --git a/ui/src/api/grpc/operations.ts b/ui/src/api/grpc/operations.ts
-index a2fa9aa5..c1cfb86c 100644
+index a1223e80..c24f15a0 100644
 --- a/ui/src/api/grpc/operations.ts
 +++ b/ui/src/api/grpc/operations.ts
 @@ -35,6 +35,11 @@ import { ScheduledRunService } from "@/generated/kagent/api/v1/scheduled_runs_pb
@@ -433,13 +448,13 @@ index a2fa9aa5..c1cfb86c 100644
  import {
 @@ -110,6 +117,7 @@ import type {
  import type { Checkpoint, CheckpointState } from "../domain/checkpoints";
- import type { EgressPolicy, EgressPolicyResource } from "../domain/egressPolicies";
+ import type { EgressRule, EgressPolicy, EgressPolicyResource } from "../domain/egressPolicies";
  import type { SandboxTemplate, SandboxTemplateResource } from "../domain/sandboxTemplates";
 +import { SANDBOX_ID_HEADER, normalizeAgentAccess, type Sandbox } from "../domain/sandboxes";
  import type {
    ApiOperations,
    OperationCallOptions,
-@@ -1316,6 +1324,232 @@ const egressPolicies: Pick<
+@@ -1326,6 +1334,232 @@ const egressPolicies: Pick<
  
  // endregion
  
@@ -672,7 +687,7 @@ index a2fa9aa5..c1cfb86c 100644
  // region Cluster
  
  /** Convert upstream inventory rows for the UI. */
-@@ -1525,6 +1759,7 @@ export const defaultOperations: ApiOperations = {
+@@ -1535,6 +1769,7 @@ export const defaultOperations: ApiOperations = {
   ...agents,
    ...agentBuildingBlocks,
    ...egressPolicies,
@@ -718,7 +733,7 @@ index 00000000..e9d385bf
 +  return useInvalidateKeys(KEYS);
 +}
 diff --git a/ui/src/api/index.ts b/ui/src/api/index.ts
-index 88a5478a..7625b047 100644
+index 568a781f..5da0e45e 100644
 --- a/ui/src/api/index.ts
 +++ b/ui/src/api/index.ts
 @@ -28,6 +28,7 @@ export type {
@@ -893,26 +908,18 @@ index 00000000..943933e2
 +  return buildSandboxDesktopUrl(grpcBaseUrl(), sandboxId, window.location.origin);
 +}
 diff --git a/ui/src/components/Structure/navItems.ts b/ui/src/components/Structure/navItems.ts
-index 6fe34786..4d682a79 100644
+index 94b2993c..7edeb18c 100644
 --- a/ui/src/components/Structure/navItems.ts
 +++ b/ui/src/components/Structure/navItems.ts
-@@ -1,6 +1,7 @@
- import {
-   CalendarClock,
-   Boxes,
-+  Container,
-   LayoutDashboard,
-   MessageSquareText,
-   ShieldCheck,
-@@ -76,6 +77,13 @@ export const coreNavItems: NavItem[] = [
-     icon: MessageSquareText,
+@@ -74,6 +74,13 @@ export const coreNavItems: NavItem[] = [
+     icon: resourceIcons.prompt,
      order: 500,
    },
 +  {
-+    key: "sandboxes",
-+    label: "Sandboxes",
-+    path: paths.sandboxes,
-+    icon: Container,
++    key: "desktops",
++    label: "Desktops",
++    path: paths.desktops,
++    icon: resourceIcons.desktop,
 +    order: 550,
 +  },
    {
@@ -946,9 +953,25 @@ index 00000000..5b75492f
 +    return undefined;
 +  }
 +}
+diff --git a/ui/src/components/common/resourceIcons.ts b/ui/src/components/common/resourceIcons.ts
+index 90d533e6..18564303 100644
+--- a/ui/src/components/common/resourceIcons.ts
++++ b/ui/src/components/common/resourceIcons.ts
+@@ -1,4 +1,4 @@
+-import { Bot, Cable, CalendarClock, Cpu, GlobeLock, LayoutTemplate, MessageSquareText, Server, type LucideIcon } from "lucide-react";
++import { Bot, Cable, CalendarClock, Cpu, GlobeLock, LayoutTemplate, MessageSquareText, Monitor, Server, type LucideIcon } from "lucide-react";
+ 
+ /** One icon per resource kind, shared by the nav, resource links and details pages. */
+ export const resourceIcons = {
+@@ -10,4 +10,5 @@ export const resourceIcons = {
+   egressPolicy: GlobeLock,
+   prompt: MessageSquareText,
+   schedule: CalendarClock,
++  desktop: Monitor,
+ } satisfies Record<string, LucideIcon>;
 diff --git a/ui/src/components/sandbox-desktop/ConversationDesktopPanel.tsx b/ui/src/components/sandbox-desktop/ConversationDesktopPanel.tsx
 new file mode 100644
-index 00000000..df241b6e
+index 00000000..4d80b07a
 --- /dev/null
 +++ b/ui/src/components/sandbox-desktop/ConversationDesktopPanel.tsx
 @@ -0,0 +1,184 @@
@@ -1030,7 +1053,7 @@ index 00000000..df241b6e
 +      <Alert
 +        type="warning"
 +        showIcon
-+        title="Could not find out which sandboxes have a desktop"
++        title="Could not load your desktops"
 +        description={error.message}
 +        data-testid="conversation-desktop-error"
 +      />
@@ -1041,7 +1064,7 @@ index 00000000..df241b6e
 +        type="info"
 +        showIcon
 +        title="No desktop to show"
-+        description="You have no running sandbox whose template has a desktop. One appears here once it is ready."
++        description="You have no running desktop. One appears here once it is ready."
 +        data-testid="conversation-desktop-none"
 +      />
 +    );
@@ -1052,7 +1075,7 @@ index 00000000..df241b6e
 +  return (
 +    <aside
 +      data-testid="conversation-desktop-panel"
-+      aria-label="Sandbox desktop"
++      aria-label="Desktop"
 +      css={{
 +        display: "flex",
 +        flexDirection: "column",
@@ -1084,9 +1107,9 @@ index 00000000..df241b6e
 +        <Select
 +          size="small"
 +          css={{ flex: 1, minWidth: 0 }}
-+          aria-label="Sandbox"
++          aria-label="Which desktop"
 +          data-testid="conversation-desktop-sandbox"
-+          placeholder={isKnown ? "No desktop sandbox" : "Loading sandboxes"}
++          placeholder={isKnown ? "No desktops" : "Loading desktops"}
 +          disabled={sandboxes.length === 0}
 +          value={sandbox?.id}
 +          options={sandboxes.map((row) => ({
@@ -1102,7 +1125,7 @@ index 00000000..df241b6e
 +        {sandbox ? (
 +          <Tooltip title="Open the full desktop page in a new tab">
 +            <Link
-+              to={buildPath(paths.sandboxDesktop, { id: sandbox.id })}
++              to={buildPath(paths.desktop, { id: sandbox.id })}
 +              target="_blank"
 +              rel="noreferrer"
 +              aria-label="Open the full desktop page in a new tab"
@@ -1138,10 +1161,10 @@ index 00000000..df241b6e
 +}
 diff --git a/ui/src/components/sandbox-desktop/DesktopSession.test.tsx b/ui/src/components/sandbox-desktop/DesktopSession.test.tsx
 new file mode 100644
-index 00000000..a832b613
+index 00000000..5dcac734
 --- /dev/null
 +++ b/ui/src/components/sandbox-desktop/DesktopSession.test.tsx
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,167 @@
 +import { ThemeProvider } from "@emotion/react";
 +import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1149,7 +1172,7 @@ index 00000000..a832b613
 +import { themeFor } from "@/theme/theme";
 +import { DesktopSession } from "./DesktopSession";
 +import type { ViewerEvent } from "./desktopStatus";
-+import type { DesktopMode } from "./desktopControl";
++import { RENEW_CONTROL_MS, type DesktopMode } from "./desktopControl";
 +
 +/*
 + * The viewer is the one part that needs a VNC server, so it is replaced by something
@@ -1268,6 +1291,18 @@ index 00000000..a832b613
 +    expect(owners()).toEqual(["human", "agent"]);
 +  });
 +
++  it("repeats the claim while a person drives, and stops once they hand back", async () => {
++    const tick = vi.spyOn(window, "setInterval");
++    const stop = vi.spyOn(window, "clearInterval");
++    await connected("driving");
++    const index = tick.mock.calls.findIndex(([, delay]) => delay === RENEW_CONTROL_MS);
++    act(() => (tick.mock.calls[index][0] as () => void)());
++    expect(owners()).toEqual(["human", "human"]);
++    fireEvent.click(screen.getByText("Watching"));
++    expect(owners()).toEqual(["human", "human", "agent"]);
++    expect(stop).toHaveBeenCalledWith(tick.mock.results[index].value);
++  });
++
 +  it("sends no hand-back when the agent already had control", async () => {
 +    const view = await connected("watching");
 +    fireEvent.click(screen.getByTestId("sandbox-desktop-disconnect"));
@@ -1299,10 +1334,10 @@ index 00000000..a832b613
 +});
 diff --git a/ui/src/components/sandbox-desktop/DesktopSession.tsx b/ui/src/components/sandbox-desktop/DesktopSession.tsx
 new file mode 100644
-index 00000000..5cbf8595
+index 00000000..c58541b1
 --- /dev/null
 +++ b/ui/src/components/sandbox-desktop/DesktopSession.tsx
-@@ -0,0 +1,577 @@
+@@ -0,0 +1,586 @@
 +import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 +import type { ReactNode } from "react";
 +import { Alert, Button, Input, Modal, Segmented, Space, Spin, Tag, Tooltip } from "antd";
@@ -1315,6 +1350,7 @@ index 00000000..5cbf8595
 +import { statusAfter, type DesktopStatus, type ViewerEvent } from "./desktopStatus";
 +import {
 +  DESKTOP_MODES,
++  RENEW_CONTROL_MS,
 +  clipboardPreview,
 +  hintFor,
 +  mustHandBack,
@@ -1429,7 +1465,8 @@ index 00000000..5cbf8595
 + * Control is handed back when a session that was driving ends — on Disconnect, when
 + * the connection drops, and on unmount — so a closed panel does not leave the agent
 + * locked out. Best effort: nothing waits on it and it cannot fail the page. A closed
-+ * *tab* is not covered: nothing runs reliably then.
++ * *tab* runs nothing reliably, so the claim is also one that lapses: it is repeated
++ * while a person drives (`RENEW_CONTROL_MS`), and the sandbox drops it when that stops.
 + */
 +export function DesktopSession({
 +  sandboxId,
@@ -1528,6 +1565,13 @@ index 00000000..5cbf8595
 +    },
 +    [announce, handBack],
 +  );
++
++  const isDriving = status.phase === "connected" && mode === "driving";
++  useEffect(() => {
++    if (!isDriving) return;
++    const timer = window.setInterval(() => announce("human"), RENEW_CONTROL_MS);
++    return () => window.clearInterval(timer);
++  }, [isDriving, announce]);
 +
 +  const reconnect = () => {
 +    isConnected.current = false;
@@ -1816,7 +1860,7 @@ index 00000000..5cbf8595
 +            {status.phase === "starting" || status.phase === "connecting" ? (
 +              <Space orientation="vertical" align="center">
 +                <Spin />
-+                <span>{status.phase === "starting" ? "Starting the desktop in the sandbox…" : "Connecting to the desktop…"}</span>
++                <span>{status.phase === "starting" ? "Starting the desktop…" : "Connecting to the desktop…"}</span>
 +              </Space>
 +            ) : (
 +              <span>{status.phase === "failed" ? "No desktop to show." : "Disconnected."}</span>
@@ -2093,10 +2137,10 @@ index 00000000..f3c7f089
 +});
 diff --git a/ui/src/components/sandbox-desktop/desktopControl.ts b/ui/src/components/sandbox-desktop/desktopControl.ts
 new file mode 100644
-index 00000000..20d7cdbe
+index 00000000..9115bb0f
 --- /dev/null
 +++ b/ui/src/components/sandbox-desktop/desktopControl.ts
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,56 @@
 +import type { DesktopControlOwner } from "@/api";
 +
 +/**
@@ -2113,6 +2157,16 @@ index 00000000..20d7cdbe
 +  { value: "watching", label: "Watching", hint: "The agent has the mouse and keyboard." },
 +  { value: "driving", label: "I'm driving", hint: "The agent's input is blocked until you hand back." },
 +];
++
++/**
++ * How often a person who is driving says so again.
++ *
++ * The sandbox lets the claim lapse after three minutes (`desktop-control` in the
++ * desktop image), which is what returns the desktop to the agent when a tab is closed.
++ * Browsers slow timers in a background tab to one a minute, so this has to fit in
++ * three minutes even then.
++ */
++export const RENEW_CONTROL_MS = 45_000;
 +
 +/** Whether the viewer withholds this person's mouse and keyboard. */
 +export function viewOnlyFor(mode: DesktopMode): boolean {
@@ -2617,7 +2671,7 @@ index 5d1bdb3c..8e2981e1 100644
  /**
   * SandboxService owns standalone scratch environments. Guest calls cannot target
 diff --git a/ui/src/mocks/fixtures.ts b/ui/src/mocks/fixtures.ts
-index 315e1f2c..89bd1600 100644
+index fea2b8f1..463be7d9 100644
 --- a/ui/src/mocks/fixtures.ts
 +++ b/ui/src/mocks/fixtures.ts
 @@ -27,6 +27,7 @@ import type { Agent, AgentSpec, AgentStatus } from "@/api/domain/agents";
@@ -2626,9 +2680,9 @@ index 315e1f2c..89bd1600 100644
  import type { SandboxTemplate } from "@/api/domain/sandboxTemplates";
 +import { DESKTOP_ANNOTATION, type Sandbox } from "@/api/domain/sandboxes";
  import type { BuiltinSkillsCatalog } from "@/api/runtimeConfig";
+ import { DEFAULT_MODEL_CONFIG, SPECIALISTS, specialistTemplate } from "@/pages/agents/quickstartExamples";
  
- export const mockModels: ModelConfig[] = [
-@@ -1040,19 +1041,32 @@ function sandboxTemplate(
+@@ -1171,19 +1172,32 @@ function sandboxTemplate(
    name: string,
    refs: string[],
    condition: { status: string; reason: string; message: string },
@@ -2663,7 +2717,7 @@ index 315e1f2c..89bd1600 100644
  /** Only the fields the UI reads; a real SandboxTemplate also carries workload and substrate. */
  export const mockSandboxTemplates: SandboxTemplate[] = [
    sandboxTemplate("kagent", "python-sandbox", ["github-api", "retired-mirror"], {
-@@ -1065,4 +1079,85 @@ export const mockSandboxTemplates: SandboxTemplate[] = [
+@@ -1196,4 +1210,85 @@ export const mockSandboxTemplates: SandboxTemplate[] = [
      reason: "Applied",
      message: "All egress grants are admitted",
    }),
@@ -2875,15 +2929,16 @@ index 56efadca..b5ffbd4f 100644
      it("lists other people's instances only when asked", async () => {
        const mine = await invoke("agentInstances.list", {});
 diff --git a/ui/src/mocks/state.ts b/ui/src/mocks/state.ts
-index b1ac819b..97c16dfe 100644
+index f3a55b23..b3fedd9d 100644
 --- a/ui/src/mocks/state.ts
 +++ b/ui/src/mocks/state.ts
-@@ -25,11 +25,13 @@ import type { Harness } from "@/api/domain/harnesses";
+@@ -25,12 +25,14 @@ import type { Harness } from "@/api/domain/harnesses";
  import type { AgentTemplate } from "@/api/domain/agentTemplates";
  import type { Agent } from "@/api/domain/agents";
  import type { EgressPolicy } from "@/api/domain/egressPolicies";
 +import type { Sandbox } from "@/api/domain/sandboxes";
  import {
+   CHART_REFS,
    mockAgentInstances,
    mockAgentTemplates,
    mockAgents,
@@ -2892,7 +2947,7 @@ index b1ac819b..97c16dfe 100644
    mockHarnesses,
    mockMcpServers,
    mockModels,
-@@ -47,6 +49,7 @@ const created = {
+@@ -48,6 +50,7 @@ const created = {
    agentTemplates: [] as AgentTemplate[],
    harnesses: [] as Harness[],
    egressPolicies: [] as EgressPolicy[],
@@ -2900,7 +2955,7 @@ index b1ac819b..97c16dfe 100644
  };
  
  /** Refs deleted during this browsing session, so a delete is visible too. */
-@@ -522,3 +525,28 @@ export function deleteEgressPolicy(row: EgressPolicy): void {
+@@ -537,3 +540,28 @@ export function deleteEgressPolicy(row: EgressPolicy): void {
    created.egressPolicies = created.egressPolicies.filter((existing) => existing.ref !== row.ref);
    markDeleted(egressKey(row));
  }
@@ -2930,10 +2985,10 @@ index b1ac819b..97c16dfe 100644
 +  markDeleted(sandboxKey(id));
 +}
 diff --git a/ui/src/mocks/transport.ts b/ui/src/mocks/transport.ts
-index e0f0621e..56660f5f 100644
+index 34189389..808985fe 100644
 --- a/ui/src/mocks/transport.ts
 +++ b/ui/src/mocks/transport.ts
-@@ -90,6 +90,9 @@ import { ToolService } from "@/generated/kagent/api/v1/tools_pb";
+@@ -91,6 +91,9 @@ import { ToolService } from "@/generated/kagent/api/v1/tools_pb";
  import { PromptTemplateService } from "@/generated/kagent/api/v1/prompts_pb";
  import { EgressPolicyService } from "@/generated/kagent/api/v1/egress_policies_pb";
  import { SandboxTemplateService } from "@/generated/kagent/api/v1/sandbox_templates_pb";
@@ -2943,7 +2998,7 @@ index e0f0621e..56660f5f 100644
  import {
    destinationProblems,
    specProblems,
-@@ -148,6 +151,9 @@ import {
+@@ -149,6 +152,9 @@ import {
    allEgressPolicies,
    saveEgressPolicy,
    deleteEgressPolicy,
@@ -2953,7 +3008,7 @@ index e0f0621e..56660f5f 100644
    allModels,
    allPromptDetails,
    allPromptSummaries,
-@@ -1881,3 +1887,182 @@ on(SandboxTemplateService.method.listSandboxTemplates, (input, call) => {
+@@ -1922,3 +1928,182 @@ on(SandboxTemplateService.method.listSandboxTemplates, (input, call) => {
        })),
    };
  });
@@ -3137,23 +3192,23 @@ index e0f0621e..56660f5f 100644
 +  };
 +});
 diff --git a/ui/src/pages/AgentConversationPage.tsx b/ui/src/pages/AgentConversationPage.tsx
-index ce03cddc..b6b64331 100644
+index 7260df9e..ffcbe189 100644
 --- a/ui/src/pages/AgentConversationPage.tsx
 +++ b/ui/src/pages/AgentConversationPage.tsx
 @@ -1,7 +1,7 @@
--import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
- import { useHref, useLocation, useNavigate, useParams } from "react-router-dom";
+-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
++import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+ import { useHref, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
  import { Alert, Button, Tooltip } from "antd";
 -import { FileText, Share2 } from "lucide-react";
 +import { FileText, Monitor, Share2 } from "lucide-react";
  import { useTheme } from "@emotion/react";
  import toast from "react-hot-toast";
  import { ConversationComposer, type ConversationComposerHandle } from "@/components/conversation/ConversationComposer";
-@@ -38,6 +38,10 @@ import { handOffFirstMessage, takeFirstMessage, type FirstMessage } from "@/api/
- import { useExtensionAgentLinks } from "@/appExtensions/hooks";
- import { agentUrl } from "@/components/agent/agentUrl";
+@@ -43,6 +43,10 @@ import { handOffFirstMessage, LinkFile, mediaTypeOf, peekFirstMessage, takeFirst
+ import { useConversationUrl } from "@/components/agent/agentUrl";
  import { isMockMode } from "@/api/config";
+ import { randomId } from "@/api/randomId";
 +import { useDesktopSandboxes } from "@/components/sandbox-desktop/useDesktopSandboxes";
 +
 +// Loaded when somebody opens it: the desktop is not part of reading a conversation.
@@ -3161,10 +3216,10 @@ index ce03cddc..b6b64331 100644
  
  /**
   * What the not-ready alert says about a conversation that cannot take a message.
-@@ -166,6 +170,19 @@ export function AgentConversationPage() {
-   }, [conversation.messages]);
- 
-   const [isSharing, setSharing] = useState(false);
+@@ -217,6 +221,19 @@ export function AgentConversationPage() {
+       ),
+     [setSearchParams],
+   );
 +  /*
 +   * The desktop of a sandbox, beside the conversation.
 +   *
@@ -3178,10 +3233,10 @@ index ce03cddc..b6b64331 100644
 +  const desktops = useDesktopSandboxes();
 +  const [desktopOpenIn, setDesktopOpenIn] = useState<string>();
 +  const isDesktopOpen = id !== undefined && desktopOpenIn === id;
-   const [isShowingDetails, setShowingDetails] = useState(false);
  
    const invalidateConversations = useInvalidateConversations();
-@@ -569,6 +586,35 @@ export function AgentConversationPage() {
+   const conversationUrl = useConversationUrl();
+@@ -790,6 +807,35 @@ export function AgentConversationPage() {
                      css={iconControlStyles(theme)}
                    />
                  </Tooltip>
@@ -3195,10 +3250,10 @@ index ce03cddc..b6b64331 100644
 +                    isDesktopOpen
 +                      ? "Close the desktop"
 +                      : desktops.sandboxes.length > 0
-+                        ? "Show a sandbox's desktop beside this conversation"
++                        ? "Show a desktop beside this conversation"
 +                        : desktops.error
-+                          ? `Could not find out whether you have a desktop sandbox: ${desktops.error.message}`
-+                          : "No desktop to show yet. This turns on once you have a running sandbox whose template has a desktop."
++                          ? `Could not load your desktops: ${desktops.error.message}`
++                          : "No desktop to show yet. This turns on once you have a running desktop."
 +                  }
 +                >
 +                  <Button
@@ -3217,7 +3272,7 @@ index ce03cddc..b6b64331 100644
                  </>
                ) : null
              }
-@@ -728,7 +774,17 @@ export function AgentConversationPage() {
+@@ -961,7 +1007,17 @@ export function AgentConversationPage() {
            </div>
          </section>
  
@@ -3236,7 +3291,7 @@ index ce03cddc..b6b64331 100644
          <AgentContextAside ready={Boolean(instance.data ?? listedAgent)} unavailable={Boolean(instance.error)}>
            {instance.data ? (
              <AgentContextPanel
-@@ -744,6 +800,7 @@ export function AgentConversationPage() {
+@@ -977,6 +1033,7 @@ export function AgentConversationPage() {
              />
            ) : null}
          </AgentContextAside>
@@ -3244,398 +3299,11 @@ index ce03cddc..b6b64331 100644
        </div>
  
        <ConversationDetailsModal
-diff --git a/ui/src/pages/sandboxes/NewSandboxDialog.test.tsx b/ui/src/pages/sandboxes/NewSandboxDialog.test.tsx
+diff --git a/ui/src/pages/desktops/DesktopPage.tsx b/ui/src/pages/desktops/DesktopPage.tsx
 new file mode 100644
-index 00000000..a20a5b27
+index 00000000..4aa806e3
 --- /dev/null
-+++ b/ui/src/pages/sandboxes/NewSandboxDialog.test.tsx
-@@ -0,0 +1,116 @@
-+import { ThemeProvider } from "@emotion/react";
-+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-+import { ConfigProvider } from "antd";
-+import { SWRConfig } from "swr";
-+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-+import { apiClient, type Sandbox } from "@/api";
-+import { setApiTransport } from "@/api/transport";
-+import { mockTransport } from "@/mocks/transport";
-+import { themeFor } from "@/theme/theme";
-+import { NewSandboxDialog } from "./NewSandboxDialog";
-+
-+// The templates and agents come from the fixture backend; only the create is watched.
-+beforeAll(() => setApiTransport(mockTransport));
-+afterAll(() => setApiTransport(undefined));
-+
-+const CREATED: Sandbox = {
-+  id: "11111111-2222-4333-8444-555555555555",
-+  name: "",
-+  creator: "alice@example.com",
-+  template: "kagent/desktop-sandbox",
-+  state: "ready",
-+  operation: "unspecified",
-+  createdAt: "",
-+  expiresAt: "",
-+  agentAccess: { restricted: false, agents: [] },
-+};
-+
-+let create: ReturnType<typeof vi.spyOn>;
-+beforeEach(() => {
-+  window.history.replaceState({}, "", "/?mock=ok");
-+  create = vi.spyOn(apiClient.sandboxes, "create").mockResolvedValue(CREATED);
-+});
-+afterEach(() => vi.restoreAllMocks());
-+
-+function open() {
-+  const onClose = vi.fn();
-+  render(
-+    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-+      <ConfigProvider theme={{ token: { motion: false } }}>
-+        <ThemeProvider theme={themeFor("dark")}>
-+          <NewSandboxDialog onClose={onClose} />
-+        </ThemeProvider>
-+      </ConfigProvider>
-+    </SWRConfig>,
-+  );
-+  return onClose;
-+}
-+
-+/** Picks an option of the select with this test id, by the text the option shows. */
-+async function choose(testId: string, option: string) {
-+  const select = screen.getByTestId(testId);
-+  fireEvent.mouseDown(select.querySelector(".ant-select-selector, .ant-select-content") ?? select);
-+  const options = await screen.findAllByText(option, { selector: ".ant-select-item-option *, .ant-select-item-option-content" });
-+  fireEvent.click(options[options.length - 1]);
-+}
-+
-+const submit = () => fireEvent.click(screen.getByTestId("sandbox-create-submit"));
-+const lastInput = () => create.mock.calls.at(-1)?.[0] as Parameters<typeof apiClient.sandboxes.create>[0];
-+
-+describe("NewSandboxDialog agent access", () => {
-+  it("shares with every agent by default, by sending no access at all", async () => {
-+    const onClose = open();
-+    await choose("sandbox-template-select", "kagent/desktop-sandbox");
-+    submit();
-+    await waitFor(() => expect(onClose).toHaveBeenCalled());
-+    expect(lastInput().template).toEqual({ namespace: "kagent", name: "desktop-sandbox" });
-+    expect(lastInput().agentAccess).toBeUndefined();
-+    expect(screen.queryByTestId("sandbox-access-agents")).not.toBeInTheDocument();
-+  });
-+
-+  it("sends a restricted access with nobody in it when chosen agents is left empty", async () => {
-+    const onClose = open();
-+    await choose("sandbox-template-select", "kagent/desktop-sandbox");
-+    fireEvent.click(screen.getByTestId("sandbox-access-chosen"));
-+    expect(await screen.findByTestId("sandbox-access-agents")).toBeInTheDocument();
-+    submit();
-+    await waitFor(() => expect(onClose).toHaveBeenCalled());
-+    expect(lastInput().agentAccess).toEqual({ restricted: true, agents: [] });
-+  });
-+
-+  it("sends the chosen agents as namespace and name", async () => {
-+    const onClose = open();
-+    await choose("sandbox-template-select", "kagent/desktop-sandbox");
-+    fireEvent.click(screen.getByTestId("sandbox-access-chosen"));
-+    await screen.findByTestId("sandbox-access-agents");
-+    await choose("sandbox-access-agents", "kagent/k8s-agent-7f3a91c");
-+    submit();
-+    await waitFor(() => expect(onClose).toHaveBeenCalled());
-+    expect(lastInput().agentAccess).toEqual({
-+      restricted: true,
-+      agents: [{ namespace: "kagent", name: "k8s-agent-7f3a91c" }],
-+    });
-+  });
-+
-+  it("keeps the request id for a retry of the same input and replaces it when the access changes", async () => {
-+    create.mockRejectedValue(new Error("deadline exceeded"));
-+    open();
-+    await choose("sandbox-template-select", "kagent/desktop-sandbox");
-+    submit();
-+    await screen.findByTestId("sandbox-create-error");
-+    submit();
-+    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
-+    fireEvent.click(screen.getByTestId("sandbox-access-chosen"));
-+    submit();
-+    await waitFor(() => expect(create).toHaveBeenCalledTimes(3));
-+
-+    const ids = create.mock.calls.map((call: unknown[]) => (call[0] as { requestId: string }).requestId);
-+    expect(ids[1]).toBe(ids[0]);
-+    expect(ids[2]).not.toBe(ids[0]);
-+  });
-+
-+  it("says the choice is permanent", () => {
-+    open();
-+    expect(screen.getByText("This cannot be changed after the sandbox is created.")).toBeInTheDocument();
-+  });
-+});
-diff --git a/ui/src/pages/sandboxes/NewSandboxDialog.tsx b/ui/src/pages/sandboxes/NewSandboxDialog.tsx
-new file mode 100644
-index 00000000..999f9cf1
---- /dev/null
-+++ b/ui/src/pages/sandboxes/NewSandboxDialog.tsx
-@@ -0,0 +1,259 @@
-+import { useMemo, useRef, useState } from "react";
-+import { Input, Modal, Radio, Select, Tag, Typography } from "antd";
-+import { useTheme } from "@emotion/react";
-+import { SubmitError } from "@/components/common/SubmitError";
-+import { ReadError } from "@/components/common/ReadError";
-+import { FormField } from "@/components/form/FormField";
-+import { toastSuccess } from "@/components/form/saveToast";
-+import { useSubmitValidation } from "@/components/form/useSubmitValidation";
-+import {
-+  apiClient,
-+  isDesktopCapable,
-+  isSandboxTemplateReady,
-+  parseRef,
-+  sandboxLabel,
-+  useAgentsAcrossNamespaces,
-+  useInvalidateSandboxes,
-+  useSandboxTemplates,
-+  type SandboxAgentAccess,
-+} from "@/api";
-+import { randomId } from "@/api/randomId";
-+
-+const { Text } = Typography;
-+
-+/** `CreateSandboxRequest.name` is capped at 200 by the proto's own validation. */
-+const MAX_SANDBOX_NAME_LENGTH = 200;
-+
-+/** `SandboxAgentAccess.agents` is capped at 32 by the proto's own validation. */
-+const MAX_ACCESS_AGENTS = 32;
-+
-+/**
-+ * Creates a sandbox from a prepared template.
-+ *
-+ * ## The request id
-+ *
-+ * The controller treats `request_id` as the identity of a create: a retry with the
-+ * same id and the same input answers with the sandbox the first attempt made, and
-+ * the same id with different input is refused. So the id is kept for as long as
-+ * what is being asked for stays the same — "Try again" after a timeout cannot make a
-+ * second sandbox — and replaced the moment the template, the name or the agent access
-+ * changes.
-+ *
-+ * ## Agent access
-+ *
-+ * Chosen here and nowhere else: the API has no update for it, so the dialog says so
-+ * rather than letting the choice look like a setting that can be revisited. "Only
-+ * chosen agents" with nobody chosen is a real answer — a sandbox no agent can use —
-+ * and is sent as such, not folded back into the default.
-+ */
-+export function NewSandboxDialog({ onClose }: { onClose: () => void }) {
-+  // Every namespace the caller may read: a sandbox is not namespaced, only its template is.
-+  const templates = useSandboxTemplates();
-+  const invalidateSandboxes = useInvalidateSandboxes();
-+
-+  const theme = useTheme();
-+  // Every namespace the caller may read, as the Agents page lists them.
-+  const agents = useAgentsAcrossNamespaces(null);
-+  const [restricted, setRestricted] = useState(false);
-+  const [agentRefs, setAgentRefs] = useState<string[]>([]);
-+  const agentOptions = useMemo(
-+    () => (agents.data ?? []).map((agent) => ({ value: agent.ref, label: agent.ref })),
-+    [agents.data],
-+  );
-+
-+  const [templateRef, setTemplateRef] = useState<string>();
-+  const [name, setName] = useState("");
-+  const [isCreating, setCreating] = useState(false);
-+  const [failure, setFailure] = useState<unknown>();
-+  const request = useRef<{ input: string; id: string }>(undefined);
-+
-+  const options = useMemo(
-+    () =>
-+      (templates.data ?? []).map((template) => {
-+        const ready = isSandboxTemplateReady(template);
-+        return {
-+          value: template.ref,
-+          disabled: !ready,
-+          label: (
-+            <span data-testid={`sandbox-template-option-${template.name}`}>
-+              {template.ref}
-+              {isDesktopCapable(template) ? <Tag css={{ marginInlineStart: 8 }}>Desktop</Tag> : null}
-+              {ready ? null : <Tag css={{ marginInlineStart: 8 }}>Not ready</Tag>}
-+            </span>
-+          ),
-+        };
-+      }),
-+    [templates.data],
-+  );
-+
-+  const validation = useSubmitValidation<"template" | "agents">([
-+    ...(templateRef ? [] : [{ field: "template" as const, message: "Choose a sandbox template." }]),
-+    ...(restricted && agentRefs.length > MAX_ACCESS_AGENTS
-+      ? [{ field: "agents" as const, message: `Choose at most ${MAX_ACCESS_AGENTS} agents.` }]
-+      : []),
-+  ]);
-+
-+  async function create() {
-+    if (isCreating || !validation.attempt() || !templateRef) return;
-+    const trimmed = name.trim();
-+    // Left out entirely when shared, which is what an absent access means. Sorted, so
-+    // the same agents picked in another order are the same request.
-+    const agentAccess: SandboxAgentAccess | undefined = restricted
-+      ? { restricted: true, agents: [...agentRefs].sort().map(parseRef) }
-+      : undefined;
-+    const input = JSON.stringify([templateRef, trimmed, agentAccess ?? null]);
-+    if (request.current?.input !== input) request.current = { input, id: randomId() };
-+
-+    setCreating(true);
-+    setFailure(undefined);
-+    try {
-+      const sandbox = await apiClient.sandboxes.create({
-+        template: parseRef(templateRef),
-+        requestId: request.current.id,
-+        name: trimmed || undefined,
-+        agentAccess,
-+      });
-+      // Swallowed for the reason `useDeleteConfirm` gives: a failed re-read after a
-+      // successful create must not report the create as failed.
-+      await invalidateSandboxes().catch(() => {});
-+      onClose();
-+      toastSuccess(`Created sandbox ${sandboxLabel(sandbox)}`);
-+    } catch (cause: unknown) {
-+      setFailure(cause);
-+    } finally {
-+      setCreating(false);
-+    }
-+  }
-+
-+  return (
-+    <Modal
-+      open
-+      title="New sandbox"
-+      okText="Create"
-+      okButtonProps={{ loading: isCreating, "data-testid": "sandbox-create-submit" }}
-+      cancelText="Cancel"
-+      onOk={() => void create()}
-+      onCancel={onClose}
-+      destroyOnHidden
-+    >
-+      {templates.error ? (
-+        <ReadError
-+          resource="sandbox templates"
-+          error={templates.error}
-+          testId="sandbox-templates-error"
-+          onRetry={templates.refresh}
-+        />
-+      ) : null}
-+      <FormField
-+        label="Sandbox template"
-+        required
-+        extra="Only a template the controller reports as Ready can start a sandbox."
-+        {...validation.field("template")}
-+      >
-+        <Select
-+          id="sandbox-template-field"
-+          data-testid="sandbox-template-select"
-+          css={{ width: "100%" }}
-+          showSearch
-+          optionFilterProp="value"
-+          placeholder={templates.isEmpty ? "No sandbox templates exist" : "Choose a template"}
-+          loading={templates.isLoading}
-+          value={templateRef}
-+          options={options}
-+          onChange={(value: string) => setTemplateRef(value)}
-+        />
-+      </FormField>
-+      <FormField label="Name" required={false}>
-+        <Input
-+          id="sandbox-name-field"
-+          data-testid="sandbox-name-input"
-+          value={name}
-+          maxLength={MAX_SANDBOX_NAME_LENGTH}
-+          placeholder="Unnamed"
-+          onChange={(event) => setName(event.target.value)}
-+          onPressEnter={() => void create()}
-+        />
-+      </FormField>
-+      <FormField
-+        label="Agent access"
-+        required
-+        htmlFor="sandbox-access-field"
-+        extra="This cannot be changed after the sandbox is created."
-+      >
-+        <Radio.Group
-+          id="sandbox-access-field"
-+          aria-label="Agent access"
-+          data-testid="sandbox-access"
-+          value={restricted ? "chosen" : "all"}
-+          onChange={(event) => setRestricted(event.target.value === "chosen")}
-+          css={{ display: "flex", flexDirection: "column", gap: theme.space(2) }}
-+          options={[
-+            {
-+              value: "all",
-+              label: (
-+                <span data-testid="sandbox-access-all">
-+                  All my agents
-+                  <Text css={{ display: "block", color: theme.color.textMuted, fontSize: 12 }}>
-+                    Any agent you talk to can use this sandbox.
-+                  </Text>
-+                </span>
-+              ),
-+            },
-+            {
-+              value: "chosen",
-+              label: (
-+                <span data-testid="sandbox-access-chosen">
-+                  Only chosen agents
-+                  <Text css={{ display: "block", color: theme.color.textMuted, fontSize: 12 }}>
-+                    Only these agents can see or use it. You can always use it yourself. Leave
-+                    empty to keep it to yourself.
-+                  </Text>
-+                </span>
-+              ),
-+            },
-+          ]}
-+        />
-+      </FormField>
-+      {restricted ? (
-+        <FormField label="Agents" required={false} {...validation.field("agents")}>
-+          <Select
-+            id="sandbox-access-agents-field"
-+            data-testid="sandbox-access-agents"
-+            mode="multiple"
-+            css={{ width: "100%" }}
-+            showSearch
-+            optionFilterProp="value"
-+            placeholder={
-+              agents.error
-+                ? "Could not load your agents"
-+                : agents.isEmpty
-+                  ? "You have no agents"
-+                  : "No agents: only you can use it"
-+            }
-+            loading={agents.isLoading}
-+            value={agentRefs}
-+            options={agentOptions}
-+            onChange={(value: string[]) => setAgentRefs(value)}
-+          />
-+        </FormField>
-+      ) : null}
-+      {restricted && agents.error ? (
-+        <ReadError
-+          resource="agents"
-+          error={agents.error}
-+          type="warning"
-+          testId="sandbox-access-agents-error"
-+          onRetry={agents.refresh}
-+        />
-+      ) : null}
-+      {failure !== undefined ? (
-+        <SubmitError
-+          error={failure}
-+          what="sandbox"
-+          onRetry={() => void create()}
-+          data-testid="sandbox-create-error"
-+        />
-+      ) : null}
-+    </Modal>
-+  );
-+}
-diff --git a/ui/src/pages/sandboxes/SandboxDesktopPage.tsx b/ui/src/pages/sandboxes/SandboxDesktopPage.tsx
-new file mode 100644
-index 00000000..60c8ed95
---- /dev/null
-+++ b/ui/src/pages/sandboxes/SandboxDesktopPage.tsx
++++ b/ui/src/pages/desktops/DesktopPage.tsx
 @@ -0,0 +1,102 @@
 +import { Alert, Button, Space, Spin } from "antd";
 +import { ArrowLeft } from "lucide-react";
@@ -3665,21 +3333,21 @@ index 00000000..60c8ed95
 +function unavailableReason(sandbox: Sandbox, templates: readonly SandboxTemplate[]): string | undefined {
 +  if (canOpenDesktop(sandbox, templates)) return undefined;
 +  if (sandbox.state !== "ready") {
-+    return `This sandbox is not running (${stateAppearance(sandbox.state).label.toLowerCase()}). A desktop can only be opened in a ready sandbox.`;
++    return `This desktop is not running (${stateAppearance(sandbox.state).label.toLowerCase()}). It can only be opened once it is ready.`;
 +  }
 +  return `This sandbox's template${sandbox.template ? `, ${sandbox.template},` : ""} is not marked as having a desktop (annotation ${DESKTOP_ANNOTATION}: "true"), so there is none to open.`;
 +}
 +
 +/** One sandbox's desktop, in the browser. */
-+export function SandboxDesktopPage() {
++export function DesktopPage() {
 +  const { id } = useParams();
 +  const sandbox = useSandbox(id);
 +  const templates = useSandboxTemplates();
 +
 +  const back = (
-+    <Link to={paths.sandboxes}>
-+      <Button icon={<ArrowLeft size={14} aria-hidden />} data-testid="sandbox-desktop-back">
-+        Sandboxes
++    <Link to={paths.desktops}>
++      <Button icon={<ArrowLeft size={14} aria-hidden />} data-testid="desktop-back">
++        Desktops
 +      </Button>
 +    </Link>
 +  );
@@ -3689,7 +3357,7 @@ index 00000000..60c8ed95
 +
 +  let body: React.ReactNode;
 +  if (sandbox.error) {
-+    body = <ReadError resource="this sandbox" error={sandbox.error} testId="sandbox-desktop-read-error" onRetry={sandbox.refresh} />;
++    body = <ReadError resource="this desktop" error={sandbox.error} testId="sandbox-desktop-read-error" onRetry={sandbox.refresh} />;
 +  } else if (templates.error) {
 +    body = (
 +      <ReadError
@@ -3732,19 +3400,78 @@ index 00000000..60c8ed95
 +  return (
 +    <PageFrame
 +      title={title}
-+      description={error ? undefined : "The sandbox's screen, relayed through the controller. It is scaled to fit this window."}
++      description={error ? undefined : "Shared with your agents. The screen is scaled to fit this window."}
 +      actions={<Space size={8}>{back}</Space>}
 +    >
 +      {body}
 +    </PageFrame>
 +  );
 +}
-diff --git a/ui/src/pages/sandboxes/SandboxesPage.tsx b/ui/src/pages/sandboxes/SandboxesPage.tsx
+diff --git a/ui/src/pages/desktops/DesktopsPage.test.tsx b/ui/src/pages/desktops/DesktopsPage.test.tsx
 new file mode 100644
-index 00000000..20c2df2c
+index 00000000..0964f7ae
 --- /dev/null
-+++ b/ui/src/pages/sandboxes/SandboxesPage.tsx
-@@ -0,0 +1,216 @@
++++ b/ui/src/pages/desktops/DesktopsPage.test.tsx
+@@ -0,0 +1,53 @@
++import { ThemeProvider } from "@emotion/react";
++import { render, screen } from "@testing-library/react";
++import { ConfigProvider } from "antd";
++import { MemoryRouter } from "react-router-dom";
++import { SWRConfig } from "swr";
++import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
++import { apiClient } from "@/api";
++import { setApiTransport } from "@/api/transport";
++import { mockTransport } from "@/mocks/transport";
++import { themeFor } from "@/theme/theme";
++import { DesktopsPage } from "./DesktopsPage";
++
++beforeAll(() => setApiTransport(mockTransport));
++afterAll(() => setApiTransport(undefined));
++beforeEach(() => window.history.replaceState({}, "", "/?mock=ok"));
++afterEach(() => vi.restoreAllMocks());
++
++const READY = "3d5f8a12-7c44-4e0b-9b1a-6f2e0c8d4a01";
++const STARTING = "c47a9d50-2e3f-4b61-a7c8-9d0e1f2a3b03";
++const NO_DESKTOP = "8e1b2c34-5d6f-4a70-8b9c-0d1e2f3a4b02";
++
++function open() {
++  render(
++    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
++      <ConfigProvider theme={{ token: { motion: false } }}>
++        <ThemeProvider theme={themeFor("dark")}>
++          <MemoryRouter>
++            <DesktopsPage />
++          </MemoryRouter>
++        </ThemeProvider>
++      </ConfigProvider>
++    </SWRConfig>,
++  );
++}
++
++describe("DesktopsPage", () => {
++  it("lists desktops, offers to open the ready one, and leaves out sandboxes without a desktop", async () => {
++    open();
++    expect(await screen.findByTestId(`desktop-name-${READY}`)).toBeInTheDocument();
++    expect(screen.getByTestId(`desktop-open-${READY}`)).toBeInTheDocument();
++    expect(screen.getByTestId(`desktop-name-${STARTING}`)).toBeInTheDocument();
++    expect(screen.queryByTestId(`desktop-open-${STARTING}`)).not.toBeInTheDocument();
++    expect(screen.queryByTestId(`desktop-name-${NO_DESKTOP}`)).not.toBeInTheDocument();
++  });
++
++  it("keeps every sandbox listed, and says why, when the templates cannot be read", async () => {
++    vi.spyOn(apiClient.egressPolicies, "sandboxTemplates").mockRejectedValue(new Error("forbidden"));
++    open();
++    expect(await screen.findByTestId("sandbox-templates-error")).toBeInTheDocument();
++    expect(await screen.findByTestId(`desktop-name-${NO_DESKTOP}`)).toBeInTheDocument();
++    expect(screen.queryByTestId(`desktop-open-${READY}`)).not.toBeInTheDocument();
++  });
++});
+diff --git a/ui/src/pages/desktops/DesktopsPage.tsx b/ui/src/pages/desktops/DesktopsPage.tsx
+new file mode 100644
+index 00000000..b36ec8e4
+--- /dev/null
++++ b/ui/src/pages/desktops/DesktopsPage.tsx
+@@ -0,0 +1,223 @@
 +import { useMemo, useState } from "react";
 +import { Button, Space, Table, Tag, Tooltip, Typography } from "antd";
 +import type { ColumnsType } from "antd/es/table";
@@ -3762,6 +3489,7 @@ index 00000000..20c2df2c
 +  agentAccessDescription,
 +  agentAccessLabel,
 +  apiClient,
++  belongsWithDesktops,
 +  canOpenDesktop,
 +  expiresIn,
 +  sandboxLabel,
@@ -3770,7 +3498,7 @@ index 00000000..20c2df2c
 +  useSandboxes,
 +  type Sandbox,
 +} from "@/api";
-+import { NewSandboxDialog } from "./NewSandboxDialog";
++import { NewDesktopDialog } from "./NewDesktopDialog";
 +
 +const { Text } = Typography;
 +
@@ -3783,27 +3511,33 @@ index 00000000..20c2df2c
 +}
 +
 +/**
-+ * The caller's own sandboxes.
++ * The caller's own desktops: their sandboxes whose template has one.
 + *
 + * `ListSandboxes` is scoped to whoever is asking — there is no "everyone's" to
 + * toggle — and the client follows its pages to the end, so the table is the whole
 + * of what the reader has and sorting it in the browser is truthful.
 + *
-+ * ## Where the desktop button comes from
++ * ## Which sandboxes are desktops
 + *
 + * A sandbox does not say whether it has a desktop; its template does, by
-+ * annotation. So the button needs a second read — the templates — and is withheld
-+ * until that read has answered: if the templates fail to load there are no buttons,
-+ * and the page says why rather than leaving the reader to wonder where they went.
++ * annotation. So the page needs a second read — the templates — and shows nothing
++ * until both have answered, rather than listing rows it then takes away. If the
++ * templates fail to load every sandbox is listed without an Open button, and the
++ * page says why.
 + */
-+export function SandboxesPage() {
++export function DesktopsPage() {
 +  const theme = useTheme();
 +  const sandboxes = useSandboxes();
 +  const templates = useSandboxTemplates();
 +  const invalidateSandboxes = useInvalidateSandboxes();
 +  const [isCreating, setCreating] = useState(false);
 +
-+  const { data, isLoading, error, isEmpty } = sandboxes;
++  const { data, error } = sandboxes;
++  const isLoading = sandboxes.isLoading || templates.isLoading;
++  const rows = useMemo(
++    () => (error || isLoading ? [] : (data ?? []).filter((row) => belongsWithDesktops(row, templates.data))),
++    [data, error, isLoading, templates.data],
++  );
 +
 +  const columns: ColumnsType<Sandbox> = useMemo(
 +    () => [
@@ -3812,7 +3546,7 @@ index 00000000..20c2df2c
 +        key: "name",
 +        render: (_, row) => (
 +          <Space orientation="vertical" size={0}>
-+            <Text data-testid={`sandbox-name-${row.id}`}>{sandboxLabel(row)}</Text>
++            <Text data-testid={`desktop-name-${row.id}`}>{sandboxLabel(row)}</Text>
 +            <Text css={{ color: theme.color.textMuted, fontFamily: theme.font.mono, fontSize: 12 }}>
 +              {row.id}
 +            </Text>
@@ -3831,17 +3565,17 @@ index 00000000..20c2df2c
 +        key: "state",
 +        render: (_, row) => (
 +          <Space size={4} wrap>
-+            <StateTag state={row.state} testId={`sandbox-state-${row.id}`} />
++            <StateTag state={row.state} testId={`desktop-state-${row.id}`} />
 +            {/* Only what is in flight, and only when the state does not already say
 +                it: "none in progress" on every row is noise, and so is "Creating"
 +                twice. */}
 +            {operationAppearance(row.operation).inProgress && !restatesState(row) ? (
-+              <OperationTag operation={row.operation} testId={`sandbox-operation-${row.id}`} />
++              <OperationTag operation={row.operation} testId={`desktop-operation-${row.id}`} />
 +            ) : null}
 +            {row.failure ? (
 +              <Text
 +                css={{ color: theme.color.dangerText, fontSize: 12 }}
-+                data-testid={`sandbox-failure-${row.id}`}
++                data-testid={`desktop-failure-${row.id}`}
 +              >
 +                {[row.failure.reason, row.failure.message].filter(Boolean).join(": ") ||
 +                  "The controller recorded a failure without a reason."}
@@ -3857,7 +3591,7 @@ index 00000000..20c2df2c
 +        render: (_, row) => (
 +          <Tooltip title={agentAccessDescription(row.agentAccess)}>
 +            <Tag
-+              data-testid={`sandbox-access-${row.id}`}
++              data-testid={`desktop-access-${row.id}`}
 +              data-restricted={String(row.agentAccess.restricted)}
 +              css={{ marginInlineEnd: 0 }}
 +            >
@@ -3882,19 +3616,19 @@ index 00000000..20c2df2c
 +        render: (_, row) => (
 +          <Space size={4}>
 +            {canOpenDesktop(row, templates.data) ? (
-+              <Link to={buildPath(paths.sandboxDesktop, { id: row.id })}>
++              <Link to={buildPath(paths.desktop, { id: row.id })}>
 +                <Button
 +                  icon={<Monitor size={14} aria-hidden />}
-+                  data-testid={`sandbox-open-desktop-${row.id}`}
++                  data-testid={`desktop-open-${row.id}`}
 +                >
-+                  Open desktop
++                  Open
 +                </Button>
 +              </Link>
 +            ) : null}
 +            <DeleteResourceButton
-+              kind="sandbox"
++              kind="desktop"
 +              name={sandboxLabel(row)}
-+              description="Everything in the sandbox is discarded, including files and running processes. This cannot be undone."
++              description="Everything on the desktop is discarded, including files and running processes. This cannot be undone."
 +              onDelete={() => apiClient.sandboxes.remove(row.id)}
 +              onDeleted={invalidateSandboxes}
 +            />
@@ -3907,28 +3641,28 @@ index 00000000..20c2df2c
 +
 +  return (
 +    <PageFrame
-+      title="Sandboxes"
-+      description="Scratch environments you started from a sandbox template. Each one expires on its own."
++      title="Desktops"
++      description="Linux desktops you and your agents can use together. Each one runs in its own sandbox and expires on its own."
 +      actions={
 +        <Space size={8}>
 +          <Button
 +            type="primary"
 +            icon={<Plus size={14} />}
 +            onClick={() => setCreating(true)}
-+            data-testid="sandboxes-new"
++            data-testid="desktops-new"
 +          >
-+            New sandbox
++            New desktop
 +          </Button>
-+          <RefreshButton onRefresh={invalidateSandboxes} what="Sandboxes" loading={isLoading} iconOnly />
++          <RefreshButton onRefresh={invalidateSandboxes} what="Desktops" loading={isLoading} iconOnly />
 +        </Space>
 +      }
 +    >
 +      <Space orientation="vertical" size="middle" css={{ display: "flex" }}>
 +        {error ? (
 +          <ReadError
-+            resource="sandboxes"
++            resource="desktops"
 +            error={error}
-+            testId="sandboxes-error"
++            testId="desktops-error"
 +            onRetry={sandboxes.refresh}
 +          />
 +        ) : null}
@@ -3945,54 +3679,467 @@ index 00000000..20c2df2c
 +        ) : null}
 +
 +        <Table<Sandbox>
-+          data-testid="sandboxes-table"
++          data-testid="desktops-table"
 +          rowKey="id"
 +          columns={columns}
 +          // A failure has its own message above; an empty table beside it would
 +          // claim "there are none", which is not what a failed read found.
-+          dataSource={error ? [] : (data ?? [])}
++          dataSource={rows}
 +          loading={isLoading}
 +          pagination={false}
-+          locale={{ emptyText: isEmpty ? "No sandboxes yet. Start one from a sandbox template." : " " }}
++          locale={{ emptyText: error || isLoading ? " " : "No desktops yet. Create one to get started." }}
 +        />
 +      </Space>
 +
-+      {isCreating ? <NewSandboxDialog onClose={() => setCreating(false)} /> : null}
++      {isCreating ? <NewDesktopDialog onClose={() => setCreating(false)} /> : null}
 +    </PageFrame>
 +  );
 +}
+diff --git a/ui/src/pages/desktops/NewDesktopDialog.test.tsx b/ui/src/pages/desktops/NewDesktopDialog.test.tsx
+new file mode 100644
+index 00000000..986ff1a1
+--- /dev/null
++++ b/ui/src/pages/desktops/NewDesktopDialog.test.tsx
+@@ -0,0 +1,136 @@
++import { ThemeProvider } from "@emotion/react";
++import { fireEvent, render, screen, waitFor } from "@testing-library/react";
++import { ConfigProvider } from "antd";
++import { SWRConfig } from "swr";
++import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
++import { apiClient, type Sandbox } from "@/api";
++import { setApiTransport } from "@/api/transport";
++import { mockTransport } from "@/mocks/transport";
++import { themeFor } from "@/theme/theme";
++import { NewDesktopDialog } from "./NewDesktopDialog";
++
++// The templates and agents come from the fixture backend; only the create is watched.
++beforeAll(() => setApiTransport(mockTransport));
++afterAll(() => setApiTransport(undefined));
++
++const CREATED: Sandbox = {
++  id: "11111111-2222-4333-8444-555555555555",
++  name: "",
++  creator: "alice@example.com",
++  template: "kagent/desktop-sandbox",
++  state: "ready",
++  operation: "unspecified",
++  createdAt: "",
++  expiresAt: "",
++  agentAccess: { restricted: false, agents: [] },
++};
++
++let create: ReturnType<typeof vi.spyOn>;
++beforeEach(() => {
++  window.history.replaceState({}, "", "/?mock=ok");
++  create = vi.spyOn(apiClient.sandboxes, "create").mockResolvedValue(CREATED);
++});
++afterEach(() => vi.restoreAllMocks());
++
++function open() {
++  const onClose = vi.fn();
++  render(
++    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
++      <ConfigProvider theme={{ token: { motion: false } }}>
++        <ThemeProvider theme={themeFor("dark")}>
++          <NewDesktopDialog onClose={onClose} />
++        </ThemeProvider>
++      </ConfigProvider>
++    </SWRConfig>,
++  );
++  return onClose;
++}
++
++/** Picks an option of the select with this test id, by the text the option shows. */
++async function choose(testId: string, option: string) {
++  const select = screen.getByTestId(testId);
++  fireEvent.mouseDown(select.querySelector(".ant-select-selector, .ant-select-content") ?? select);
++  const options = await screen.findAllByText(option, { selector: ".ant-select-item-option *, .ant-select-item-option-content" });
++  fireEvent.click(options[options.length - 1]);
++}
++
++const submit = () => fireEvent.click(screen.getByTestId("desktop-create-submit"));
++const lastInput = () => create.mock.calls.at(-1)?.[0] as Parameters<typeof apiClient.sandboxes.create>[0];
++
++describe("NewDesktopDialog template", () => {
++  it("starts from the only usable desktop template without asking", async () => {
++    const onClose = open();
++    await screen.findByText("kagent/desktop-sandbox");
++    submit();
++    await waitFor(() => expect(onClose).toHaveBeenCalled());
++    expect(lastInput().template).toEqual({ namespace: "kagent", name: "desktop-sandbox" });
++  });
++
++  it("does not offer a template that has no desktop", async () => {
++    open();
++    await screen.findByText("kagent/desktop-sandbox");
++    const select = screen.getByTestId("desktop-template-select");
++    fireEvent.mouseDown(select.querySelector(".ant-select-selector, .ant-select-content") ?? select);
++    // Once as the chosen value, once in the list.
++    await waitFor(() => expect(screen.getAllByTestId("desktop-template-option-desktop-sandbox")).toHaveLength(2));
++    expect(screen.queryByTestId("desktop-template-option-python-sandbox")).not.toBeInTheDocument();
++  });
++});
++
++describe("NewDesktopDialog agent access", () => {
++  it("shares with every agent by default, by sending no access at all", async () => {
++    const onClose = open();
++    await choose("desktop-template-select", "kagent/desktop-sandbox");
++    submit();
++    await waitFor(() => expect(onClose).toHaveBeenCalled());
++    expect(lastInput().template).toEqual({ namespace: "kagent", name: "desktop-sandbox" });
++    expect(lastInput().agentAccess).toBeUndefined();
++    expect(screen.queryByTestId("desktop-access-agents")).not.toBeInTheDocument();
++  });
++
++  it("sends a restricted access with nobody in it when chosen agents is left empty", async () => {
++    const onClose = open();
++    await choose("desktop-template-select", "kagent/desktop-sandbox");
++    fireEvent.click(screen.getByTestId("desktop-access-chosen"));
++    expect(await screen.findByTestId("desktop-access-agents")).toBeInTheDocument();
++    submit();
++    await waitFor(() => expect(onClose).toHaveBeenCalled());
++    expect(lastInput().agentAccess).toEqual({ restricted: true, agents: [] });
++  });
++
++  it("sends the chosen agents as namespace and name", async () => {
++    const onClose = open();
++    await choose("desktop-template-select", "kagent/desktop-sandbox");
++    fireEvent.click(screen.getByTestId("desktop-access-chosen"));
++    await screen.findByTestId("desktop-access-agents");
++    await choose("desktop-access-agents", "kagent/k8s-agent-7f3a91c");
++    submit();
++    await waitFor(() => expect(onClose).toHaveBeenCalled());
++    expect(lastInput().agentAccess).toEqual({
++      restricted: true,
++      agents: [{ namespace: "kagent", name: "k8s-agent-7f3a91c" }],
++    });
++  });
++
++  it("keeps the request id for a retry of the same input and replaces it when the access changes", async () => {
++    create.mockRejectedValue(new Error("deadline exceeded"));
++    open();
++    await choose("desktop-template-select", "kagent/desktop-sandbox");
++    submit();
++    await screen.findByTestId("desktop-create-error");
++    submit();
++    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
++    fireEvent.click(screen.getByTestId("desktop-access-chosen"));
++    submit();
++    await waitFor(() => expect(create).toHaveBeenCalledTimes(3));
++
++    const ids = create.mock.calls.map((call: unknown[]) => (call[0] as { requestId: string }).requestId);
++    expect(ids[1]).toBe(ids[0]);
++    expect(ids[2]).not.toBe(ids[0]);
++  });
++
++  it("says the choice is permanent", () => {
++    open();
++    expect(screen.getByText("This cannot be changed after the desktop is created.")).toBeInTheDocument();
++  });
++});
+diff --git a/ui/src/pages/desktops/NewDesktopDialog.tsx b/ui/src/pages/desktops/NewDesktopDialog.tsx
+new file mode 100644
+index 00000000..35ff43dc
+--- /dev/null
++++ b/ui/src/pages/desktops/NewDesktopDialog.tsx
+@@ -0,0 +1,264 @@
++import { useMemo, useRef, useState } from "react";
++import { Input, Modal, Radio, Select, Tag, Typography } from "antd";
++import { useTheme } from "@emotion/react";
++import { SubmitError } from "@/components/common/SubmitError";
++import { ReadError } from "@/components/common/ReadError";
++import { FormField } from "@/components/form/FormField";
++import { toastSuccess } from "@/components/form/saveToast";
++import { useSubmitValidation } from "@/components/form/useSubmitValidation";
++import {
++  apiClient,
++  isDesktopCapable,
++  isSandboxTemplateReady,
++  parseRef,
++  sandboxLabel,
++  useAgentsAcrossNamespaces,
++  useInvalidateSandboxes,
++  useSandboxTemplates,
++  type SandboxAgentAccess,
++} from "@/api";
++import { randomId } from "@/api/randomId";
++
++const { Text } = Typography;
++
++/** `CreateSandboxRequest.name` is capped at 200 by the proto's own validation. */
++const MAX_SANDBOX_NAME_LENGTH = 200;
++
++/** `SandboxAgentAccess.agents` is capped at 32 by the proto's own validation. */
++const MAX_ACCESS_AGENTS = 32;
++
++/**
++ * Creates a desktop: a sandbox from a prepared template that has one.
++ *
++ * Templates without a desktop are not offered. When exactly one can be used it is
++ * already chosen, which is the usual case and leaves nothing to fill in.
++ *
++ * ## The request id
++ *
++ * The controller treats `request_id` as the identity of a create: a retry with the
++ * same id and the same input answers with the sandbox the first attempt made, and
++ * the same id with different input is refused. So the id is kept for as long as
++ * what is being asked for stays the same — "Try again" after a timeout cannot make a
++ * second sandbox — and replaced the moment the template, the name or the agent access
++ * changes.
++ *
++ * ## Agent access
++ *
++ * Chosen here and nowhere else: the API has no update for it, so the dialog says so
++ * rather than letting the choice look like a setting that can be revisited. "Only
++ * chosen agents" with nobody chosen is a real answer — a sandbox no agent can use —
++ * and is sent as such, not folded back into the default.
++ */
++export function NewDesktopDialog({ onClose }: { onClose: () => void }) {
++  // Every namespace the caller may read: a sandbox is not namespaced, only its template is.
++  const templates = useSandboxTemplates();
++  const invalidateSandboxes = useInvalidateSandboxes();
++
++  const theme = useTheme();
++  // Every namespace the caller may read, as the Agents page lists them.
++  const agents = useAgentsAcrossNamespaces(null);
++  const [restricted, setRestricted] = useState(false);
++  const [agentRefs, setAgentRefs] = useState<string[]>([]);
++  const agentOptions = useMemo(
++    () => (agents.data ?? []).map((agent) => ({ value: agent.ref, label: agent.ref })),
++    [agents.data],
++  );
++
++  const [chosenRef, setChosenRef] = useState<string>();
++  const [name, setName] = useState("");
++  const [isCreating, setCreating] = useState(false);
++  const [failure, setFailure] = useState<unknown>();
++  const request = useRef<{ input: string; id: string }>(undefined);
++
++  const desktopTemplates = useMemo(() => (templates.data ?? []).filter(isDesktopCapable), [templates.data]);
++  const ready = desktopTemplates.filter(isSandboxTemplateReady);
++  const templateRef = chosenRef ?? (ready.length === 1 ? ready[0].ref : undefined);
++  const options = useMemo(
++    () =>
++      desktopTemplates.map((template) => {
++        const ready = isSandboxTemplateReady(template);
++        return {
++          value: template.ref,
++          disabled: !ready,
++          label: (
++            <span data-testid={`desktop-template-option-${template.name}`}>
++              {template.ref}
++              {ready ? null : <Tag css={{ marginInlineStart: 8 }}>Not ready</Tag>}
++            </span>
++          ),
++        };
++      }),
++    [desktopTemplates],
++  );
++
++  const validation = useSubmitValidation<"template" | "agents">([
++    ...(templateRef ? [] : [{ field: "template" as const, message: "Choose a desktop template." }]),
++    ...(restricted && agentRefs.length > MAX_ACCESS_AGENTS
++      ? [{ field: "agents" as const, message: `Choose at most ${MAX_ACCESS_AGENTS} agents.` }]
++      : []),
++  ]);
++
++  async function create() {
++    if (isCreating || !validation.attempt() || !templateRef) return;
++    const trimmed = name.trim();
++    // Left out entirely when shared, which is what an absent access means. Sorted, so
++    // the same agents picked in another order are the same request.
++    const agentAccess: SandboxAgentAccess | undefined = restricted
++      ? { restricted: true, agents: [...agentRefs].sort().map(parseRef) }
++      : undefined;
++    const input = JSON.stringify([templateRef, trimmed, agentAccess ?? null]);
++    if (request.current?.input !== input) request.current = { input, id: randomId() };
++
++    setCreating(true);
++    setFailure(undefined);
++    try {
++      const sandbox = await apiClient.sandboxes.create({
++        template: parseRef(templateRef),
++        requestId: request.current.id,
++        name: trimmed || undefined,
++        agentAccess,
++      });
++      // Swallowed for the reason `useDeleteConfirm` gives: a failed re-read after a
++      // successful create must not report the create as failed.
++      await invalidateSandboxes().catch(() => {});
++      onClose();
++      toastSuccess(`Created desktop ${sandboxLabel(sandbox)}`);
++    } catch (cause: unknown) {
++      setFailure(cause);
++    } finally {
++      setCreating(false);
++    }
++  }
++
++  return (
++    <Modal
++      open
++      title="New desktop"
++      okText="Create"
++      okButtonProps={{ loading: isCreating, "data-testid": "desktop-create-submit" }}
++      cancelText="Cancel"
++      onOk={() => void create()}
++      onCancel={onClose}
++      destroyOnHidden
++    >
++      {templates.error ? (
++        <ReadError
++          resource="sandbox templates"
++          error={templates.error}
++          testId="sandbox-templates-error"
++          onRetry={templates.refresh}
++        />
++      ) : null}
++      <FormField
++        label="Desktop template"
++        required
++        extra="Only a template the controller reports as Ready can start a desktop."
++        {...validation.field("template")}
++      >
++        <Select
++          id="desktop-template-field"
++          data-testid="desktop-template-select"
++          css={{ width: "100%" }}
++          showSearch
++          optionFilterProp="value"
++          placeholder={templates.data && desktopTemplates.length === 0 ? "No desktop templates exist" : "Choose a template"}
++          loading={templates.isLoading}
++          value={templateRef}
++          options={options}
++          onChange={(value: string) => setChosenRef(value)}
++        />
++      </FormField>
++      <FormField label="Name" required={false}>
++        <Input
++          id="desktop-name-field"
++          data-testid="desktop-name-input"
++          value={name}
++          maxLength={MAX_SANDBOX_NAME_LENGTH}
++          placeholder="Unnamed"
++          onChange={(event) => setName(event.target.value)}
++          onPressEnter={() => void create()}
++        />
++      </FormField>
++      <FormField
++        label="Agent access"
++        required
++        htmlFor="desktop-access-field"
++        extra="This cannot be changed after the desktop is created."
++      >
++        <Radio.Group
++          id="desktop-access-field"
++          aria-label="Agent access"
++          data-testid="desktop-access"
++          value={restricted ? "chosen" : "all"}
++          onChange={(event) => setRestricted(event.target.value === "chosen")}
++          css={{ display: "flex", flexDirection: "column", gap: theme.space(2) }}
++          options={[
++            {
++              value: "all",
++              label: (
++                <span data-testid="desktop-access-all">
++                  All my agents
++                  <Text css={{ display: "block", color: theme.color.textMuted, fontSize: 12 }}>
++                    Any agent you talk to can use this desktop.
++                  </Text>
++                </span>
++              ),
++            },
++            {
++              value: "chosen",
++              label: (
++                <span data-testid="desktop-access-chosen">
++                  Only chosen agents
++                  <Text css={{ display: "block", color: theme.color.textMuted, fontSize: 12 }}>
++                    Only these agents can see or use it. You can always use it yourself. Leave
++                    empty to keep it to yourself.
++                  </Text>
++                </span>
++              ),
++            },
++          ]}
++        />
++      </FormField>
++      {restricted ? (
++        <FormField label="Agents" required={false} {...validation.field("agents")}>
++          <Select
++            id="desktop-access-agents-field"
++            data-testid="desktop-access-agents"
++            mode="multiple"
++            css={{ width: "100%" }}
++            showSearch
++            optionFilterProp="value"
++            placeholder={
++              agents.error
++                ? "Could not load your agents"
++                : agents.isEmpty
++                  ? "You have no agents"
++                  : "No agents: only you can use it"
++            }
++            loading={agents.isLoading}
++            value={agentRefs}
++            options={agentOptions}
++            onChange={(value: string[]) => setAgentRefs(value)}
++          />
++        </FormField>
++      ) : null}
++      {restricted && agents.error ? (
++        <ReadError
++          resource="agents"
++          error={agents.error}
++          type="warning"
++          testId="desktop-access-agents-error"
++          onRetry={agents.refresh}
++        />
++      ) : null}
++      {failure !== undefined ? (
++        <SubmitError
++          error={failure}
++          what="desktop"
++          onRetry={() => void create()}
++          data-testid="desktop-create-error"
++        />
++      ) : null}
++    </Modal>
++  );
++}
 diff --git a/ui/src/router/router.tsx b/ui/src/router/router.tsx
-index 6af5c6bd..ce270613 100644
+index ff0addc7..2399a8f1 100644
 --- a/ui/src/router/router.tsx
 +++ b/ui/src/router/router.tsx
-@@ -44,6 +44,8 @@ import { PromptNewPage } from "@/pages/PromptNewPage";
+@@ -45,6 +45,8 @@ import { PromptNewPage } from "@/pages/PromptNewPage";
  import { PromptDetailPage } from "@/pages/PromptDetailPage";
  import { PromptEditPage } from "@/pages/PromptEditPage";
  import { SubstratePage } from "@/pages/SubstratePage";
-+import { SandboxesPage } from "@/pages/sandboxes/SandboxesPage";
-+import { SandboxDesktopPage } from "@/pages/sandboxes/SandboxDesktopPage";
++import { DesktopsPage } from "@/pages/desktops/DesktopsPage";
++import { DesktopPage } from "@/pages/desktops/DesktopPage";
  import { AppDetailPage } from "@/pages/AppDetailPage";
  import { SharedAgentPage } from "@/pages/SharedAgentPage";
  import { LoginPage } from "@/pages/LoginPage";
-@@ -109,6 +111,8 @@ const coreLayoutRoutes: (RouteObject & { key: string })[] = [
+@@ -112,6 +114,8 @@ const coreLayoutRoutes: (RouteObject & { key: string })[] = [
    { key: "scheduledRun", path: paths.scheduledRun, element: <ScheduledRunPage /> },
    { key: "scheduledRunEdit", path: paths.scheduledRunEdit, element: <ScheduledRunEditPage /> },
    { key: "substrate", path: paths.substrate, element: <SubstratePage /> },
-+  { key: "sandboxes", path: paths.sandboxes, element: <SandboxesPage /> },
-+  { key: "sandboxDesktop", path: paths.sandboxDesktop, element: <SandboxDesktopPage /> },
++  { key: "desktops", path: paths.desktops, element: <DesktopsPage /> },
++  { key: "desktop", path: paths.desktop, element: <DesktopPage /> },
    { key: "appDetail", path: paths.appDetail, element: <AppDetailPage /> },
    { key: "sharedAgent", path: paths.sharedAgent, element: <SharedAgentPage /> },
  ];
 diff --git a/ui/src/router/routes.ts b/ui/src/router/routes.ts
-index 5fe7491e..00d7f41c 100644
+index 83bee70c..29b0ee0e 100644
 --- a/ui/src/router/routes.ts
 +++ b/ui/src/router/routes.ts
-@@ -106,6 +106,9 @@ export const paths = {
+@@ -109,6 +109,10 @@ export const paths = {
  
    substrate: "/substrate",
  
-+  sandboxes: "/sandboxes",
-+  sandboxDesktop: "/sandboxes/:id/desktop",
++  // A desktop is a sandbox whose template has one; `:id` is the sandbox id.
++  desktops: "/desktops",
++  desktop: "/desktops/:id",
 +
    appDetail: "/apps/:appName",
  
@@ -4014,10 +4161,10 @@ index 34b70821..fa7c0408 100644
    };
  }
 diff --git a/ui/yarn.lock b/ui/yarn.lock
-index d57f5f47..a5972253 100644
+index 8482e9c0..5bd3aca6 100644
 --- a/ui/yarn.lock
 +++ b/ui/yarn.lock
-@@ -1047,6 +1047,13 @@ __metadata:
+@@ -958,6 +958,13 @@ __metadata:
    languageName: node
    linkType: hard
  
@@ -4031,7 +4178,7 @@ index d57f5f47..a5972253 100644
  "@open-draft/deferred-promise@npm:^2.2.0":
    version: 2.2.0
    resolution: "@open-draft/deferred-promise@npm:2.2.0"
-@@ -2457,6 +2464,13 @@ __metadata:
+@@ -2442,6 +2449,13 @@ __metadata:
    languageName: node
    linkType: hard
  
@@ -4045,18 +4192,18 @@ index d57f5f47..a5972253 100644
  "@types/parse-json@npm:^4.0.0":
    version: 4.0.2
    resolution: "@types/parse-json@npm:4.0.2"
-@@ -4614,12 +4628,14 @@ __metadata:
+@@ -4599,12 +4613,14 @@ __metadata:
      "@emotion/react": "npm:^11.14.0"
      "@eslint/js": "npm:^10.0.1"
      "@monaco-editor/react": "npm:^4.7.0"
 +    "@novnc/novnc": "npm:1.7.0"
-     "@playwright/test": "npm:^1.65.0"
+     "@playwright/test": "npm:^1.66.0"
      "@testing-library/dom": "npm:^10.4.2"
      "@testing-library/jest-dom": "npm:^7.0.1"
      "@testing-library/react": "npm:^16.3.3"
-     "@testing-library/user-event": "npm:^14.6.10"
-     "@types/node": "npm:^26.6.6"
+     "@testing-library/user-event": "npm:^14.6.15"
+     "@types/node": "npm:^26.6.12"
 +    "@types/novnc__novnc": "npm:^1"
-     "@types/react": "npm:^19.3.0"
+     "@types/react": "npm:^19.3.3"
      "@types/react-dom": "npm:^19.3.0"
-     "@vitejs/plugin-react": "npm:^6.3.0"
+     "@vitejs/plugin-react": "npm:^6.3.1"

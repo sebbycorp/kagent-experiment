@@ -12,7 +12,7 @@ cd "$KAGENT_REPO"
 version="$(k -n kagent get deploy kagent-controller -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*://')"
 
 step "Build controller and UI as $version"
-make build-controller build-ui KIND_CLUSTER_NAME="$KIND_CLUSTER_NAME" VERSION="$version"
+make -j2 build-controller build-ui KIND_CLUSTER_NAME="$KIND_CLUSTER_NAME" VERSION="$version"
 
 step "Restart"
 k -n kagent rollout restart deploy/kagent-controller deploy/kagent-ui

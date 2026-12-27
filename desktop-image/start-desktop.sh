@@ -54,7 +54,11 @@ spawn tint2-launchers tint2 -c /etc/xdg/tint2/tint2rc-launchers
 
 # Lab settings: no password, loopback only. websockify is the only way in, and
 # the kagent controller is the only thing that can reach websockify.
-spawn x11vnc x11vnc -display "$DISPLAY" -rfbport "$VNC_PORT" -localhost -forever -shared -nopw -quiet
+#
+# For every new viewer, x11vnc's VNC library probes each file descriptor up to
+# the process limit. The sandbox allows a million, which under gVisor took four
+# seconds per connection. It needs only a handful.
+spawn x11vnc bash -c 'ulimit -n 1024; exec x11vnc "$@"' x11vnc -display "$DISPLAY" -rfbport "$VNC_PORT" -localhost -forever -shared -nopw -quiet
 wait_for "x11vnc" "listening $VNC_PORT"
 
 # Clipboard out of the desktop: VNC reads the X cut buffer, and applications
@@ -62,7 +66,9 @@ wait_for "x11vnc" "listening $VNC_PORT"
 spawn autocutsel-clipboard autocutsel -selection CLIPBOARD
 spawn autocutsel-primary autocutsel -selection PRIMARY
 
-spawn websockify websockify --web /usr/share/novnc "0.0.0.0:$WEB_PORT" "127.0.0.1:$VNC_PORT"
+# The heartbeat keeps an idle desktop connected: the UI's nginx drops a
+# connection that is silent for ui.nginx.proxyReadTimeout.
+spawn websockify websockify --heartbeat=30 "0.0.0.0:$WEB_PORT" "127.0.0.1:$VNC_PORT"
 wait_for "websockify" "listening $WEB_PORT"
 
 echo "desktop started (display $DISPLAY, vnc :$VNC_PORT, websocket :$WEB_PORT)"

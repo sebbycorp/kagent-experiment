@@ -1,10 +1,11 @@
 # kagent changes (PR-style description)
 
-Base: `kagent-dev/kagent` `main` at `83dab32e`. Full diff:
+Base: `kagent-dev/kagent` `v1.1.1`. Full diff:
 [`patches/kagent-sandbox-desktop.patch`](../patches/kagent-sandbox-desktop.patch)
-(most of it UI, fixtures, generated code and `yarn.lock`). The same change is
-on the branch [`feat/sandbox-desktop-vnc`](https://github.com/sebbycorp/kagent/tree/feat/sandbox-desktop-vnc)
-of a fork (two commits: the feature, then a security hardening pass). No pull request has been opened against kagent.
+(most of it UI, fixtures, generated code and `yarn.lock`). The branch
+[`feat/sandbox-desktop-vnc`](https://github.com/sebbycorp/kagent/tree/feat/sandbox-desktop-vnc)
+of a fork holds the previous version, on `83dab32e`: no rename, no 1.1.1. No pull request has been
+opened against kagent.
 
 ## feat(sandbox): relay a sandbox desktop to the browser over WebSocket
 
@@ -12,7 +13,7 @@ of a fork (two commits: the feature, then a security hardening pass). No pull re
 
 Adds `GET /api/sandboxes/{id}/vnc`, a WebSocket endpoint on the controller that
 relays to port 6080 inside a standalone sandbox through the Substrate router's
-CONNECT listener, and a Sandboxes page in the UI with an embedded noVNC viewer.
+CONNECT listener, and a Desktops page in the UI with an embedded noVNC viewer.
 
 The protobuf API gains sandbox agent access (additive). One line of the
 nginx config changes (the UI forwards the browser's Host). No change to CRDs,
@@ -42,13 +43,13 @@ origin; `404` not the caller's sandbox; `409` not ready, suspended or expired;
 | Dependency | `@novnc/novnc` 1.7.0 (pinned) and `@types/novnc__novnc`. noVNC is lazy-loaded into its own chunk (about 57 kB gzipped), not the main bundle. |
 | API layer | Five operations following the existing registry: `sandboxes.list`, `.get`, `.create`, `.delete`, `.startDesktop`. `startDesktop` calls `ProcessService.StartProcess` with `/usr/local/bin/start-desktop.sh` and polls `GetProcess` until exit, sending the `kagent-sandbox-id` metadata header on each call. |
 | `src/api/sandboxDesktopUrl.ts` | Builds the `ws:`/`wss:` URL from the API base, so a re-pointed API or a UI base path moves the desktop with it. |
-| `src/pages/sandboxes/` | `SandboxesPage` (list, state, expiry, delete), `NewSandboxDialog` (Ready templates only, stable request id across retries), `SandboxDesktopPage`. |
+| `src/pages/desktops/` | `DesktopsPage` (list, state, expiry, delete; leaves out sandboxes whose template has no desktop), `NewDesktopDialog` (desktop templates only, the only Ready one preselected, stable request id across retries), `DesktopPage`. |
 | `src/components/sandbox-desktop/` | `DesktopViewer` (the only noVNC importer; `scaleViewport` on, `resizeSession` off, disconnects on unmount) and `DesktopSession` (start, connect, status, Reconnect, Disconnect, fullscreen, 20 s connect timeout). |
-| Routing and nav | `/sandboxes` and `/sandboxes/:id/desktop`; a "Sandboxes" nav entry. |
-| Feature gate | "Open desktop" is offered only for a `READY` sandbox whose template has `kagent.dev/desktop: "true"`. The desktop page re-checks this for typed URLs. |
+| Routing and nav | `/desktops` and `/desktops/:id`; a "Desktops" nav entry. |
+| Feature gate | "Open" is offered only for a `READY` sandbox whose template has `kagent.dev/desktop: "true"`. The desktop page re-checks this for typed URLs. |
 | Mock mode | Fakes and fixtures for the new operations, and the desktop page states that there is no desktop in mock mode rather than pretending. |
 | `vite.config.ts` | `ws: true` on the dev server's `/api` proxy. |
-| Take-over toggle | `DesktopSession` has Watching / I'm driving. It sets noVNC's `viewOnly` and calls the new `sandboxes.setDesktopControl` operation, which runs `desktop-control human` or `desktop-control agent` in the sandbox. Hands back on disconnect, dropped connection and unmount. |
+| Take-over toggle | `DesktopSession` has Watching / I'm driving. It sets noVNC's `viewOnly` and calls the new `sandboxes.setDesktopControl` operation, which runs `desktop-control human` or `desktop-control agent` in the sandbox. Hands back on disconnect, dropped connection and unmount, and repeats a driving claim every 45 s so the sandbox can drop it when the tab is closed. |
 | Clipboard | Paste to desktop (`rfb.clipboardPasteFrom`, with a text-box fallback when the browser refuses clipboard read) and Copy from desktop (RFB `clipboard` event). |
 | Chat panel | `ConversationDesktopPanel`, lazy-loaded from a monitor icon on `AgentConversationPage`. Picks the sandbox by scanning the transcript (text and tool payloads) for the caller's desktop sandbox IDs, else the newest; has a picker. Takes two thirds of the width beside the chat. Not on the shared-conversation page. |
 
@@ -63,7 +64,7 @@ origin; `404` not the caller's sandbox; `409` not ready, suspended or expired;
 | `core/internal/mcp/sandboxes.go` | `create_sandbox` takes `private`. |
 | `core/cli/internal/commands/sandbox/sandbox.go` | `--agent` (repeatable) and `--private` on `sandbox create`. |
 | `core/pkg/app/app.go` | Wires the calling-Agent resolver into the sandbox service. |
-| UI | Agent access choice in the New sandbox dialog, an "Agent access" column, and a marker in the chat panel's picker. |
+| UI | Agent access choice in the New desktop dialog, an "Agent access" column, and a marker in the chat panel's picker. |
 | Tests | `access_test.go` for the admission rules; `authorizer_test.go` for agents following their owner's permission. |
 
 ### Test plan
@@ -71,9 +72,10 @@ origin; `404` not the caller's sandbox; `409` not ready, suspended or expired;
 - [x] `go test ./core/internal/sandboxdesktop/ ./core/internal/substrate/ ./core/internal/service/sandbox/ ./api/...`
 - [x] `go vet` on the changed packages
 - [x] `yarn typecheck`, `yarn lint` (0 errors), `yarn build`
-- [x] `yarn test` (1335 tests; needs `NODE_OPTIONS=--no-experimental-webstorage` on Node 26)
-- [x] Manual, on Kind: raw WebSocket probe through nginx and direct; 426/403/404/409 cases; browser create → Open desktop → type into xterm
-- [ ] `make -C go lint`, `make -C go e2e`, `make helm-test` (not run)
+- [x] `yarn test` (1693 tests; needs `NODE_OPTIONS=--no-experimental-webstorage` on Node 26)
+- [x] Manual, on Kind: raw WebSocket probe through nginx and direct; 426/403/404/409 cases; browser create → Open → type into xterm
+- [x] `make helm-test` (442 tests), `buf lint`, `buf breaking` against `v1.1.1`
+- [ ] `make -C go lint`, `make -C go e2e` (not run)
 - [ ] Auth modes other than `insecure` (not run)
 
 ### Reviewer notes

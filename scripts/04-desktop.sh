@@ -18,4 +18,4 @@ kagent_cli sandbox exec "$sandbox_id" -- /usr/local/bin/start-desktop.sh
 step "Ports listening inside the sandbox"
 kagent_cli sandbox exec "$sandbox_id" -- ss -ltn
 
-printf '\nOpen http://localhost:%s/sandboxes and click "Open desktop", or run scripts/05-probe.sh\n' "$LAB_UI_PORT"
+printf '\nOpen http://localhost:%s/desktops and click "Open", or run scripts/05-probe.sh\n' "$LAB_UI_PORT"

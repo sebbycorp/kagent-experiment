@@ -2,6 +2,11 @@
 #
 # KAGENT_REPO is a checkout of kagent with patches/ applied (see README).
 export KAGENT_REPO="${KAGENT_REPO:-$HOME/src/kagent-vnc-lab/kagent}"
+
+# The kagent release the patch sits on, and the version this build calls itself.
+# The version is fixed, not taken from git, so a new commit does not rename images.
+export KAGENT_RELEASE="${KAGENT_RELEASE:-1.1.1}"
+export KAGENT_VERSION="${KAGENT_VERSION:-v${KAGENT_RELEASE}-desktops}"
 export KIND_CLUSTER_NAME="${KIND_CLUSTER_NAME:-kagent-vnc}"
 export KIND_KUBECONFIG="${KIND_KUBECONFIG:-$HOME/src/kagent-vnc-lab/kind-config}"
 export KUBE_CONTEXT="kind-${KIND_CLUSTER_NAME}"

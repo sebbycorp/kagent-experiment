@@ -8,11 +8,11 @@ metadata:
   name: desktop
   namespace: kagent
   annotations:
-    # Tells the UI to offer "Open desktop" for sandboxes created from this template.
+    # Tells the UI to offer "Open" for sandboxes created from this template.
     kagent.dev/desktop: "true"
 spec:
   workload:
-    image: localhost:5001/kagent-lab/sandbox-desktop@sha256:6eff9bab74af329bda195edc2ab2aa6efba1e42d19c9cd444c4745b6cf33cb86
+    image: localhost:5001/kagent-lab/sandbox-desktop@sha256:62af63a6d45bcdd952cfbba60485b9f1e7738443aedc3a93bee1f4c15bb72a14
   env:
     - name: LANG
       value: C.UTF-8

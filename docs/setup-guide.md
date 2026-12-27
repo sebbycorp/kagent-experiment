@@ -1,6 +1,6 @@
 # Setup guide
 
-Recreates the lab from nothing. Every command here was run on 2026-12-03 on
+Recreates the lab from nothing. Phases 1 to 5 were last run on 2026-12-27 on
 macOS (arm64) with Docker Desktop; the scripts are what produced the results in
 [findings.md](findings.md).
 
@@ -23,12 +23,12 @@ Phase 6, the agent, needs a real key.
 ## The short version
 
 ```bash
-./scripts/01-cluster-and-install.sh     # Phase 1   about 15 minutes cold
+./scripts/01-cluster-and-install.sh     # Phase 1   about 8 minutes cold
 ./scripts/02-port-forward.sh            # leave running in a second terminal
 ./scripts/03-desktop-image.sh           # Phase 2
-./scripts/04-sandbox.sh                 # Phase 3
+./scripts/04-desktop.sh                 # Phase 3
 ./scripts/05-probe.sh                   # Phase 4
-open http://localhost:18080/sandboxes   # Phase 5
+open http://localhost:18080/desktops   # Phase 5
 OPENAI_API_KEY=... ./scripts/07-agent.sh  # Phase 6, optional
 ./scripts/status.sh                     # any time: is everything working?
 ```
@@ -43,6 +43,8 @@ script.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `KAGENT_REPO` | `~/src/kagent-vnc-lab/kagent` | Patched kagent checkout |
+| `KAGENT_RELEASE` | `1.1.1` | The kagent release the patch sits on; its runtime images are used as published |
+| `KAGENT_VERSION` | `v1.1.1-desktops` | What the patched build calls itself |
 | `KIND_CLUSTER_NAME` | `kagent-vnc` | Kind cluster; the kubectl context is `kind-kagent-vnc` |
 | `LAB_UI_PORT` / `LAB_API_PORT` | `18080` / `18083` | Local ports for the UI and controller |
 | `DESKTOP_IMAGE_REPO` | `localhost:5001/kagent-lab/sandbox-desktop` | Where the desktop image is pushed |
@@ -55,18 +57,12 @@ The scripts never change your current kubectl context. Every command names
 ```bash
 git clone https://github.com/kagent-dev/kagent.git ~/src/kagent-vnc-lab/kagent
 cd ~/src/kagent-vnc-lab/kagent
-git checkout 83dab32e
+git checkout v1.1.1
 git apply <this-repo>/patches/kagent-sandbox-desktop.patch
 ```
 
 `patches/controller-only.patch` and `patches/ui-only.patch` are the same change
 split in two, for reading.
-
-Or skip the patch and use the branch that carries the same commits:
-
-```bash
-git clone -b feat/sandbox-desktop-vnc https://github.com/sebbycorp/kagent.git ~/src/kagent-vnc-lab/kagent
-```
 
 ## Phase 1: cluster and base install
 
@@ -78,16 +74,18 @@ What it does, using kagent's own Makefile:
 
 1. `make create-kind-cluster` — a one-node Kind cluster on `kindest/node:v1.37.0`,
    MetalLB, and a local registry at `localhost:5001` (reused if it exists).
-2. `make build` — builds the controller, UI, Go ADK, harness and **sandbox
-   guest** images from the checkout and pushes them to the local registry.
+2. `make build-controller build-ui` — builds the two images the patch changes
+   and pushes them to the local registry, as `v1.1.1-desktops`. The Go ADK, the
+   harnesses and the **sandbox guest** are kagent's released 1.1.1 images, pinned
+   by digest: the patch does not touch them.
 3. `make kagent-cli-deploy` — builds the CLI and runs `kagent install`, which
    installs the CRDs, the PodCertificate controller, a development PostgreSQL,
    Substrate (`ate-system` namespace) and kagent (`kagent` namespace).
 4. **Raises sandbox memory to 2 GiB** (`config.sandboxes.memory`; the default 1 GiB
    is tight for a browser).
 5. **Sets `config.sandboxes.guestImage`.** The chart ships it empty, and no
-   SandboxTemplate can be prepared without it. The script reads the digest of
-   the guest image it just pushed and runs `helm upgrade --reuse-values`.
+   SandboxTemplate can be prepared without it. The script sets the digest of
+   the released guest image and runs `helm upgrade --reuse-values`.
 
 Check:
 
@@ -113,11 +111,11 @@ bookworm-slim, pinned by digest), pushes it, writes the resulting
 digest into [`manifests/sandboxtemplate-desktop.yaml`](../manifests/sandboxtemplate-desktop.yaml),
 applies the template and waits for `Ready`.
 
-The image (about 475 MB) contains:
+The image (about 447 MB) contains:
 
 | Purpose | Packages |
 | --- | --- |
-| Display and remote access | Xvfb, x11vnc, websockify + noVNC |
+| Display and remote access | Xvfb, x11vnc, websockify (the noVNC client is part of the kagent UI) |
 | Window manager and bar | fluxbox, tint2 (two panels: window list + clock, and centered launchers), hsetroot for the dark blue backdrop |
 | The three desktop apps | xterm (**Terminal**), Chromium (**Browser**), pcmanfm (**Files**) |
 | For agents | scrot and a `desktop-screenshot` helper, xdotool, xclip and a `desktop-clipboard` helper |
@@ -154,12 +152,12 @@ on the durable volume (`/data/browser/profile`), so logins and history survive
 suspend and resume, and downloads go to `/data/workspace/Downloads`.
 
 `Ready` means Substrate booted the template once and took its golden snapshot.
-That took under a minute here.
+That took 18 seconds here.
 
 ## Phase 3: a sandbox with a running desktop
 
 ```bash
-./scripts/04-sandbox.sh
+./scripts/04-desktop.sh
 ```
 
 Equivalent to:
@@ -205,10 +203,11 @@ chain is connected.
 
 ## Phase 5: the UI
 
-Open <http://localhost:18080/sandboxes>.
+Open <http://localhost:18080/desktops>.
 
-- **New sandbox** creates one from any Ready SandboxTemplate.
-- **Open desktop** appears for Ready sandboxes whose template carries the
+- **New desktop** creates one. If there is one Ready desktop template it is
+  already chosen; templates without a desktop are not offered.
+- **Open** appears for Ready sandboxes whose template carries the
   annotation `kagent.dev/desktop: "true"`. It runs `start-desktop.sh` through
   the process API, then connects noVNC. You do not need to have started the
   desktop yourself.
@@ -225,7 +224,7 @@ Open <http://localhost:18080/sandboxes>.
   desktop in a side panel. It picks the sandbox the conversation mentions, or
   your newest desktop sandbox, and has a picker to change it.
 
-![Sandboxes list](images/01-sandboxes-page.png)
+![Desktops list](images/01-desktops-page.png)
 
 ## Phase 6: an agent on the desktop (optional)
 
@@ -264,7 +263,7 @@ spec:
     - mcp:
         server:
           kind: RemoteMCPServer
-          name: kagent-api
+          name: kagent-api-agent
         tools: [list_sandboxes, create_sandbox, get_sandbox,
                 start_sandbox_process, get_sandbox_process, read_sandbox_outputs,
                 read_sandbox_file, write_sandbox_file]
@@ -298,7 +297,7 @@ kagent sandbox create desktop --request-id a2 --name mine --agent desktop-operat
 kagent sandbox create desktop --request-id a3 --name just-me --private
 ```
 
-The same choice is in the UI under New sandbox, Agent access. It applies to
+The same choice is in the UI under New desktop, Agent access. It applies to
 agents bound to the `kagent-api-agent` MCP server, which `07-agent.sh` installs
 and `desktop-operator` uses. Why that matters: [agent-access.md](agent-access.md#private-and-shared-sandboxes).
 
@@ -312,7 +311,7 @@ and `desktop-operator` uses. Why that matters: [agent-access.md](agent-access.md
 
 The Terminal and Files launchers open in `/data/workspace`, and the browser
 downloads to `/data/workspace/Downloads`.
-Sandboxes made by `04-sandbox.sh` last 8 hours (`SANDBOX_TTL`), and kagent's
+Sandboxes made by `04-desktop.sh` last 8 hours (`SANDBOX_TTL`), and kagent's
 maximum is 24. To keep a file, copy it out:
 
 ```bash
@@ -351,7 +350,7 @@ proxies `/api` (including the WebSocket) to the port-forwarded controller.
 | Probe says `404` | Not your sandbox (different `--user-id`) | Use the creating identity |
 | `connection refused` on 18080/18083 right after a rollout | The port-forward is reconnecting to the new pod | Wait a few seconds; if it persists, restart `02-port-forward.sh` |
 | The browser shows "This site can't be reached" | The site is not in an `EgressPolicy` the template selects (the lab allows GitHub only) | Add the origin to `manifests/egresspolicy-github.yaml` or another policy |
-| The agent says input was not sent | A person is driving, or left the page without handing back | Switch to Watching, or `kagent sandbox exec <id> -- desktop-control agent` |
+| The agent says input was not sent | A person is driving, or closed the tab less than three minutes ago | Switch to Watching, wait, or `kagent sandbox exec <id> -- desktop-control agent` |
 | "Paste to desktop" does nothing | The browser is waiting on a clipboard permission prompt | Allow it, or deny it to get the text box |
 | The agent describes things that are not on screen | It runs on the `kagent` harness, which does not pass images to the model | Use `codex-default` or `claude-default` |
 | A file you saved is gone after resume | It was outside `/data/workspace` | Save there; see [Where your files go](#where-your-files-go) |
