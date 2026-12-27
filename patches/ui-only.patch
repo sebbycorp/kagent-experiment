@@ -19,7 +19,7 @@ index 3bae64cb..46ce0456 100644
      "@types/react-dom": "^19.3.0",
      "@vitejs/plugin-react": "^6.3.1",
 diff --git a/ui/src/api/client.ts b/ui/src/api/client.ts
-index 46d0ebaf..ce8dbb31 100644
+index 46d0ebaf..1b5e695b 100644
 --- a/ui/src/api/client.ts
 +++ b/ui/src/api/client.ts
 @@ -47,6 +47,7 @@ import type {
@@ -30,7 +30,7 @@ index 46d0ebaf..ce8dbb31 100644
  import type {
    SubstrateActorPageInput,
    SubstrateWorkerPageInput,
-@@ -202,6 +203,25 @@ export interface EgressPoliciesApi {
+@@ -202,6 +203,30 @@ export interface EgressPoliciesApi {
    sandboxTemplates(namespace?: string, options?: ReadOptions): Promise<SandboxTemplate[]>;
  }
  
@@ -43,9 +43,14 @@ index 46d0ebaf..ce8dbb31 100644
 +    template: ResourceRefInput;
 +    requestId: string;
 +    name?: string;
-+    /** Omit to share with every agent acting for the caller. Cannot be changed later. */
++    /** Omit to share with every agent acting for the caller. */
 +    agentAccess?: SandboxAgentAccess;
++    /** Omit for the operator's default lifetime. */
++    ttlSeconds?: number;
 +  }): Promise<Sandbox>;
++  /** Changes what is given and keeps the rest. `ttlSeconds` counts from now. */
++  update(id: string, changes: { ttlSeconds?: number; agentAccess?: SandboxAgentAccess }): Promise<Sandbox>;
++  resume(id: string): Promise<Sandbox>;
 +  remove(id: string): Promise<void>;
 +  /** Resolves once the desktop is listening; rejects if its start script fails. */
 +  startDesktop(id: string, options?: ReadOptions): Promise<void>;
@@ -56,7 +61,7 @@ index 46d0ebaf..ce8dbb31 100644
  export interface AgentInstancesApi {
    list(
      options?: ReadOptions & {
-@@ -294,6 +314,7 @@ export interface KagentApiClient {
+@@ -294,6 +319,7 @@ export interface KagentApiClient {
    agentInstances: AgentInstancesApi;
    agentBuildingBlocks: AgentBuildingBlocksApi;
    egressPolicies: EgressPoliciesApi;
@@ -64,7 +69,7 @@ index 46d0ebaf..ce8dbb31 100644
  }
  
  export function createApiClient(): KagentApiClient {
-@@ -378,6 +399,20 @@ export function createApiClient(): KagentApiClient {
+@@ -378,6 +404,22 @@ export function createApiClient(): KagentApiClient {
          invoke("sandboxTemplates.list", { namespace }, options).then(sortedByRef),
      },
  
@@ -76,6 +81,8 @@ index 46d0ebaf..ce8dbb31 100644
 +        ),
 +      get: (id, options) => invoke("sandboxes.get", { id }, options),
 +      create: (input) => invoke("sandboxes.create", input),
++      update: (id, changes) => invoke("sandboxes.update", { id, ...changes }),
++      resume: (id) => invoke("sandboxes.resume", { id }),
 +      remove: (id) => invoke("sandboxes.delete", { id }),
 +      startDesktop: (id, options) => invoke("sandboxes.startDesktop", { id }, options),
 +      setDesktopControl: (id, owner, options) =>
@@ -246,10 +253,10 @@ index 00000000..7c6295ed
 +});
 diff --git a/ui/src/api/domain/sandboxes.ts b/ui/src/api/domain/sandboxes.ts
 new file mode 100644
-index 00000000..3ebe882a
+index 00000000..c1ce8c3d
 --- /dev/null
 +++ b/ui/src/api/domain/sandboxes.ts
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,189 @@
 +/**
 + * A standalone scratch environment, as `SandboxService` reports it.
 + *
@@ -284,7 +291,7 @@ index 00000000..3ebe882a
 +  createdAt: string;
 +  /** RFC3339, or empty when the record carried no timestamp. Expiry is automatic. */
 +  expiresAt: string;
-+  /** Which of the creator's agents may use it. Chosen at creation; there is no update. */
++  /** Which of the creator's agents may use it. */
 +  agentAccess: SandboxAgentAccess;
 +}
 +
@@ -400,6 +407,24 @@ index 00000000..3ebe882a
 +  return template === undefined || isDesktopCapable(template);
 +}
 +
++/** The longest lifetime one request may ask for, by the proto's own validation. */
++export const MAX_SANDBOX_TTL_SECONDS = 24 * 60 * 60;
++
++/** When to start warning: long enough to notice, decide and save something. */
++const EXPIRES_SOON_MS = 10 * 60_000;
++
++/** Whether a sandbox is in its last minutes. False once it has expired. */
++export function expiresSoon(expiresAt: string, now: Date): boolean {
++  const left = new Date(expiresAt).getTime() - now.getTime();
++  return left > 0 && left <= EXPIRES_SOON_MS;
++}
++
++/** The lifetime from now that moves an expiry `seconds` later, within what one request may ask. */
++export function extendedTtl(expiresAt: string, seconds: number, now: Date): number {
++  const left = Math.max(0, Math.round((new Date(expiresAt).getTime() - now.getTime()) / 1000)) || 0;
++  return Math.min(left + seconds, MAX_SANDBOX_TTL_SECONDS);
++}
++
 +/** The name a reader gave it, or enough of the id to tell two apart. */
 +export function sandboxLabel(sandbox: Pick<Sandbox, "id" | "name">): string {
 +  return sandbox.name.trim() || sandbox.id.slice(0, 8);
@@ -422,7 +447,7 @@ index 00000000..3ebe882a
 +  return `in ${formatDistanceStrict(expiry, now)}`;
 +}
 diff --git a/ui/src/api/grpc/operations.ts b/ui/src/api/grpc/operations.ts
-index a1223e80..c24f15a0 100644
+index a1223e80..f79d762c 100644
 --- a/ui/src/api/grpc/operations.ts
 +++ b/ui/src/api/grpc/operations.ts
 @@ -35,6 +35,11 @@ import { ScheduledRunService } from "@/generated/kagent/api/v1/scheduled_runs_pb
@@ -454,7 +479,7 @@ index a1223e80..c24f15a0 100644
  import type {
    ApiOperations,
    OperationCallOptions,
-@@ -1326,6 +1334,232 @@ const egressPolicies: Pick<
+@@ -1326,6 +1334,265 @@ const egressPolicies: Pick<
  
  // endregion
  
@@ -507,6 +532,11 @@ index a1223e80..c24f15a0 100644
 + * succeed.
 + */
 +const SANDBOX_CREATE_TIMEOUT_MS = 180_000;
++
++/** Absent stays absent: it means "the operator's default" or "leave it alone". */
++function secondsToDuration(seconds: number | undefined) {
++  return seconds === undefined ? undefined : { seconds: BigInt(seconds) };
++}
 +
 +/** A pause a cancelled operation does not sit out. */
 +function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
@@ -579,6 +609,8 @@ index a1223e80..c24f15a0 100644
 +  | "sandboxes.list"
 +  | "sandboxes.get"
 +  | "sandboxes.create"
++  | "sandboxes.update"
++  | "sandboxes.resume"
 +  | "sandboxes.delete"
 +  | "sandboxes.startDesktop"
 +  | "sandboxes.setDesktopControl"
@@ -630,18 +662,44 @@ index a1223e80..c24f15a0 100644
 +    const name = "SandboxService/CreateSandbox";
 +    const response = await rpc(name, options.signal, () =>
 +      serviceClient(SandboxService).createSandbox(
-+        // No `ttl`: omission is the operator's default, which is a better answer
-+        // than a lifetime invented here.
 +        {
 +          sandboxTemplate: input.template,
 +          requestId: input.requestId,
 +          name: input.name ?? "",
 +          agentAccess: createAccess(input.agentAccess),
++          ttl: secondsToDuration(input.ttlSeconds),
 +        },
 +        { ...call("sandboxes.create", options), timeoutMs: SANDBOX_CREATE_TIMEOUT_MS },
 +      ),
 +    );
 +    return toSandbox(required(response.sandbox, name, "created sandbox"));
++  },
++
++  "sandboxes.update": async (input, options) => {
++    const name = "SandboxService/UpdateSandbox";
++    const response = await rpc(name, options.signal, () =>
++      serviceClient(SandboxService).updateSandbox(
++        {
++          sandboxId: input.id,
++          ttl: secondsToDuration(input.ttlSeconds),
++          // Spelled out even when shared, unlike a create: absent here means "keep it".
++          agentAccess: input.agentAccess && normalizeAgentAccess(input.agentAccess),
++        },
++        call("sandboxes.update", options),
++      ),
++    );
++    return toSandbox(required(response.sandbox, name, `sandbox ${input.id}`));
++  },
++
++  "sandboxes.resume": async (input, options) => {
++    const name = "SandboxService/ResumeSandbox";
++    const response = await rpc(name, options.signal, () =>
++      serviceClient(SandboxService).resumeSandbox(
++        { sandboxId: input.id },
++        { ...call("sandboxes.resume", options), timeoutMs: SANDBOX_CREATE_TIMEOUT_MS },
++      ),
++    );
++    return toSandbox(required(response.sandbox, name, `sandbox ${input.id}`));
 +  },
 +
 +  "sandboxes.delete": async (input, options) => {
@@ -687,7 +745,7 @@ index a1223e80..c24f15a0 100644
  // region Cluster
  
  /** Convert upstream inventory rows for the UI. */
-@@ -1535,6 +1769,7 @@ export const defaultOperations: ApiOperations = {
+@@ -1535,6 +1802,7 @@ export const defaultOperations: ApiOperations = {
   ...agents,
    ...agentBuildingBlocks,
    ...egressPolicies,
@@ -697,10 +755,10 @@ index a1223e80..c24f15a0 100644
    ...prompts,
 diff --git a/ui/src/api/hooks/useSandboxes.ts b/ui/src/api/hooks/useSandboxes.ts
 new file mode 100644
-index 00000000..e9d385bf
+index 00000000..9b3ca53d
 --- /dev/null
 +++ b/ui/src/api/hooks/useSandboxes.ts
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,36 @@
 +import { apiClient } from "../client";
 +import type { Sandbox } from "../domain/sandboxes";
 +import { type ApiResource, useApiResource } from "./useApiResource";
@@ -721,9 +779,14 @@ index 00000000..e9d385bf
 +  });
 +}
 +
-+/** One sandbox; reads nothing until the id is known. */
++/** How often one open sandbox is re-read. Short: a suspend or resume elsewhere should show promptly. */
++const OPEN_SANDBOX_REFRESH_MS = 5_000;
++
++/** One sandbox, re-read on an interval; reads nothing until the id is known. */
 +export function useSandbox(id: string | undefined): ApiResource<Sandbox> {
-+  return useApiResource(id ? ["sandboxes.get", id] : null, () => apiClient.sandboxes.get(id ?? ""));
++  return useApiResource(id ? ["sandboxes.get", id] : null, () => apiClient.sandboxes.get(id ?? ""), {
++    refreshInterval: OPEN_SANDBOX_REFRESH_MS,
++  });
 +}
 +
 +const KEYS = ["sandboxes."];
@@ -763,7 +826,7 @@ index 568a781f..5da0e45e 100644
    useEgressPolicies,
    useEgressPolicy,
 diff --git a/ui/src/api/operations.ts b/ui/src/api/operations.ts
-index f35f66a9..f7681935 100644
+index f35f66a9..cf46b5bd 100644
 --- a/ui/src/api/operations.ts
 +++ b/ui/src/api/operations.ts
 @@ -72,6 +72,7 @@ import type {
@@ -786,7 +849,7 @@ index f35f66a9..f7681935 100644
  /** One page in Substrate's native order. */
  export interface SubstratePageInput {
    /** Requested rows per upstream page; the returned page may be shorter. */
-@@ -345,6 +351,45 @@ export interface OperationMap {
+@@ -345,6 +351,58 @@ export interface OperationMap {
    /** Empty namespace lists every namespace the caller may read. */
    "sandboxTemplates.list": { input: { namespace?: string }; output: SandboxTemplate[] };
  
@@ -802,11 +865,24 @@ index f35f66a9..f7681935 100644
 +      template: ResourceRefInput;
 +      requestId: string;
 +      name?: string;
-+      /** Omitted is shared with every agent acting for the caller. Fixed at creation. */
++      /** Omitted is shared with every agent acting for the caller. */
 +      agentAccess?: SandboxAgentAccess;
++      /** Omitted is the operator's default lifetime. */
++      ttlSeconds?: number;
 +    };
 +    output: Sandbox;
 +  };
++  /**
++   * Changes the expiry or the agent access; whatever is omitted stays as it is. The
++   * lifetime counts from now and the controller cuts it to the operator's maximum, so
++   * the answer's `expiresAt` is what to believe.
++   */
++  "sandboxes.update": {
++    input: SandboxRef & { ttlSeconds?: number; agentAccess?: SandboxAgentAccess };
++    output: Sandbox;
++  };
++  /** Starts a suspended sandbox again. Runs inline, like create. */
++  "sandboxes.resume": { input: SandboxRef; output: Sandbox };
 +  "sandboxes.delete": { input: SandboxRef; output: void };
 +  /**
 +   * Starts the desktop inside a sandbox and resolves once it is listening.
@@ -1161,10 +1237,10 @@ index 00000000..4d80b07a
 +}
 diff --git a/ui/src/components/sandbox-desktop/DesktopSession.test.tsx b/ui/src/components/sandbox-desktop/DesktopSession.test.tsx
 new file mode 100644
-index 00000000..5dcac734
+index 00000000..64634ba2
 --- /dev/null
 +++ b/ui/src/components/sandbox-desktop/DesktopSession.test.tsx
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,217 @@
 +import { ThemeProvider } from "@emotion/react";
 +import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1311,6 +1387,56 @@ index 00000000..5dcac734
 +  });
 +});
 +
++describe("DesktopSession reconnecting", () => {
++  const phase = () => screen.getByTestId("sandbox-desktop-status");
++
++  it("reconnects by itself after a live connection is lost, still driving", async () => {
++    await connected("driving");
++    act(() => viewer.props?.onEvent({ type: "disconnected", clean: false }));
++    expect(phase()).toHaveTextContent("Reconnecting");
++    expect(screen.queryByTestId("sandbox-desktop-notice")).not.toBeInTheDocument();
++    await waitFor(() => expect(startDesktop).toHaveBeenCalledTimes(2), { timeout: 3000 });
++    await screen.findByTestId("fake-viewer");
++    act(() => viewer.props?.onEvent({ type: "connected" }));
++    expect(owners()).toEqual(["human", "agent", "human"]);
++  });
++
++  it("keeps trying when an attempt fails", async () => {
++    await connected("watching");
++    startDesktop.mockRejectedValueOnce(new Error("no controller"));
++    act(() => viewer.props?.onEvent({ type: "disconnected", clean: true }));
++    await waitFor(() => expect(startDesktop).toHaveBeenCalledTimes(3), { timeout: 5000 });
++    expect(screen.queryByTestId("sandbox-desktop-error")).not.toBeInTheDocument();
++  }, 8000);
++
++  it("stays disconnected when the reader disconnected", async () => {
++    await connected("driving");
++    fireEvent.click(screen.getByTestId("sandbox-desktop-disconnect"));
++    await new Promise((resolve) => setTimeout(resolve, 1300));
++    expect(startDesktop).toHaveBeenCalledTimes(1);
++    expect(phase()).toHaveTextContent("Disconnected");
++  });
++
++  it("does not retry a desktop that never connected, and says why", async () => {
++    startDesktop.mockRejectedValueOnce(new Error("exited with code 127"));
++    open("driving");
++    expect(await screen.findByTestId("sandbox-desktop-error")).toHaveTextContent("exited with code 127");
++    await new Promise((resolve) => setTimeout(resolve, 1300));
++    expect(startDesktop).toHaveBeenCalledTimes(1);
++  });
++
++  it("does not claim the agent is blocked while nothing is connected, and drops stale warnings", async () => {
++    await connected("driving");
++    setDesktopControl.mockRejectedValue(new Error("Sandbox is not ready"));
++    fireEvent.click(screen.getByText("Watching"));
++    fireEvent.click(screen.getByText("I'm driving"));
++    await screen.findByTestId("sandbox-desktop-control-warning");
++    act(() => viewer.props?.onEvent({ type: "disconnected", clean: false }));
++    expect(screen.getByTestId("sandbox-desktop-hint")).toHaveTextContent("Not connected.");
++    expect(screen.queryByTestId("sandbox-desktop-control-warning")).not.toBeInTheDocument();
++  });
++});
++
 +describe("DesktopSession clipboard", () => {
 +  it("offers what was copied inside the desktop once something has been", async () => {
 +    await connected("watching");
@@ -1334,10 +1460,10 @@ index 00000000..5dcac734
 +});
 diff --git a/ui/src/components/sandbox-desktop/DesktopSession.tsx b/ui/src/components/sandbox-desktop/DesktopSession.tsx
 new file mode 100644
-index 00000000..c58541b1
+index 00000000..1c6d503c
 --- /dev/null
 +++ b/ui/src/components/sandbox-desktop/DesktopSession.tsx
-@@ -0,0 +1,586 @@
+@@ -0,0 +1,636 @@
 +import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 +import type { ReactNode } from "react";
 +import { Alert, Button, Input, Modal, Segmented, Space, Spin, Tag, Tooltip } from "antd";
@@ -1350,7 +1476,9 @@ index 00000000..c58541b1
 +import { statusAfter, type DesktopStatus, type ViewerEvent } from "./desktopStatus";
 +import {
 +  DESKTOP_MODES,
++  RECONNECT_DELAYS_MS,
 +  RENEW_CONTROL_MS,
++  STABLE_CONNECTION_MS,
 +  clipboardPreview,
 +  hintFor,
 +  mustHandBack,
@@ -1452,6 +1580,10 @@ index 00000000..c58541b1
 + * script is idempotent and returns at once when the desktop is already listening,
 + * and a desktop that died is the likeliest reason to be reconnecting.
 + *
++ * A connection that was live and then lost is retried on its own, with growing gaps
++ * (`RECONNECT_DELAYS_MS`). One the reader ended is not, and neither is one that never
++ * worked: there the reason on screen is worth more than another attempt.
++ *
 + * ## Who is driving
 + *
 + * A person and an agent share one mouse. The mode says which of them has it, and two
@@ -1471,11 +1603,14 @@ index 00000000..c58541b1
 +export function DesktopSession({
 +  sandboxId,
 +  initialMode,
++  onModeChange,
 +  fill = false,
 +}: {
 +  sandboxId: string;
 +  /** What the session starts as, and what it tells the sandbox on first connecting. */
 +  initialMode: DesktopMode;
++  /** Told what the person picks, so a session that replaces this one can start the same way. */
++  onModeChange?: (mode: DesktopMode) => void;
 +  /** Take the parent's height rather than the viewport's. For a panel that sizes itself. */
 +  fill?: boolean;
 +}) {
@@ -1548,18 +1683,27 @@ index 00000000..c58541b1
 +  const changeMode = (next: DesktopMode) => {
 +    modeNow.current = next;
 +    setMode(next);
++    onModeChange?.(next);
 +    // Before a connection there is nothing to drive; connecting announces it.
 +    if (isConnected.current) announce(ownerFor(next));
 +  };
++
++  /** Whether losing the connection should bring it back: it was live, and nobody ended it. */
++  const [keepAlive, setKeepAlive] = useState(false);
 +
 +  const onViewerEvent = useCallback(
 +    (event: ViewerEvent) => {
 +      if (event.type === "connected") {
 +        isConnected.current = true;
++        setKeepAlive(true);
 +        announce(ownerFor(modeNow.current));
 +      } else {
 +        isConnected.current = false;
 +        handBack();
++        // Whatever was still being said about a session that has ended no longer matters.
++        announcement.current += 1;
++        setControlWarning(undefined);
++        if (event.type === "refused") setKeepAlive(false);
 +      }
 +      setStatus((current) => statusAfter(current, event));
 +    },
@@ -1573,14 +1717,41 @@ index 00000000..c58541b1
 +    return () => window.clearInterval(timer);
 +  }, [isDriving, announce]);
 +
-+  const reconnect = () => {
++  // --- Connecting again ---------------------------------------------------
++
++  const [retries, setRetries] = useState(0);
++  const isDown = status.phase === "disconnected" || status.phase === "failed";
++  const isRetrying = isDown && keepAlive && retries < RECONNECT_DELAYS_MS.length;
++
++  const restart = useCallback(() => {
 +    isConnected.current = false;
 +    setStatus({ phase: "starting" });
 +    setAttempt((value) => value + 1);
++  }, []);
++
++  useEffect(() => {
++    if (!isRetrying) return;
++    const timer = window.setTimeout(() => {
++      setRetries((value) => value + 1);
++      restart();
++    }, RECONNECT_DELAYS_MS[retries]);
++    return () => window.clearTimeout(timer);
++  }, [isRetrying, retries, restart]);
++
++  useEffect(() => {
++    if (status.phase !== "connected") return;
++    const timer = window.setTimeout(() => setRetries(0), STABLE_CONNECTION_MS);
++    return () => window.clearTimeout(timer);
++  }, [status.phase]);
++
++  const reconnect = () => {
++    setRetries(0);
++    restart();
 +  };
 +  // Unmounting the viewer is what disconnects it; its late events are dropped.
 +  const disconnect = () => {
 +    isConnected.current = false;
++    setKeepAlive(false);
 +    handBack();
 +    setStatus({ phase: "disconnected" });
 +  };
@@ -1656,8 +1827,8 @@ index 00000000..c58541b1
 +
 +  const live = status.phase === "connecting" || status.phase === "connected";
 +  const connected = status.phase === "connected";
-+  const tag = STATUS_TAG[status.phase];
-+  const message = status.phase === "failed" || status.phase === "disconnected" ? status.message : undefined;
++  const tag = isRetrying ? { label: "Reconnecting", color: "processing" } : STATUS_TAG[status.phase];
++  const message = isRetrying ? undefined : status.phase === "failed" || status.phase === "disconnected" ? status.message : undefined;
 +
 +  return (
 +    <div
@@ -1669,7 +1840,7 @@ index 00000000..c58541b1
 +        flexDirection: "column",
 +        gap: theme.space(2),
 +        // The page's own header and padding sit above; the desktop takes the rest.
-+        height: fill ? "100%" : "calc(100vh - 230px)",
++        height: fill ? "100%" : "calc(100vh - 260px)",
 +        minHeight: fill ? 0 : 420,
 +        "&:fullscreen": { height: "100vh", padding: theme.space(3), background: theme.color.bg },
 +      }}
@@ -1779,7 +1950,7 @@ index 00000000..c58541b1
 +        role="status"
 +        aria-live="polite"
 +      >
-+        {notice ?? hintFor(mode)}
++        {notice ?? hintFor(mode, connected)}
 +      </div>
 +
 +      {controlWarning ? (
@@ -1793,7 +1964,7 @@ index 00000000..c58541b1
 +        />
 +      ) : null}
 +
-+      {status.phase === "failed" ? (
++      {status.phase === "failed" && !isRetrying ? (
 +        <Alert
 +          type="error"
 +          showIcon
@@ -1857,7 +2028,12 @@ index 00000000..c58541b1
 +              pointerEvents: "none",
 +            }}
 +          >
-+            {status.phase === "starting" || status.phase === "connecting" ? (
++            {isRetrying ? (
++              <Space orientation="vertical" align="center">
++                <Spin />
++                <span>The connection was lost. Reconnecting…</span>
++              </Space>
++            ) : status.phase === "starting" || status.phase === "connecting" ? (
 +              <Space orientation="vertical" align="center">
 +                <Spin />
 +                <span>{status.phase === "starting" ? "Starting the desktop…" : "Connecting to the desktop…"}</span>
@@ -2102,7 +2278,7 @@ index 00000000..5faccddc
 +}
 diff --git a/ui/src/components/sandbox-desktop/desktopControl.test.ts b/ui/src/components/sandbox-desktop/desktopControl.test.ts
 new file mode 100644
-index 00000000..f3c7f089
+index 00000000..23a276c6
 --- /dev/null
 +++ b/ui/src/components/sandbox-desktop/desktopControl.test.ts
 @@ -0,0 +1,29 @@
@@ -2113,13 +2289,13 @@ index 00000000..f3c7f089
 +  it("withholds this person's input and leaves the agent in control while watching", () => {
 +    expect(viewOnlyFor("watching")).toBe(true);
 +    expect(ownerFor("watching")).toBe("agent");
-+    expect(hintFor("watching")).toBe("The agent has the mouse and keyboard.");
++    expect(hintFor("watching", true)).toBe("The agent has the mouse and keyboard.");
 +  });
 +
 +  it("sends this person's input and blocks the agent's while driving", () => {
 +    expect(viewOnlyFor("driving")).toBe(false);
 +    expect(ownerFor("driving")).toBe("human");
-+    expect(hintFor("driving")).toBe("The agent's input is blocked until you hand back.");
++    expect(hintFor("driving", true)).toBe("The agent's input is blocked until you hand back.");
 +  });
 +
 +  it("hands back only when the sandbox was last told a person is driving", () => {
@@ -2137,10 +2313,10 @@ index 00000000..f3c7f089
 +});
 diff --git a/ui/src/components/sandbox-desktop/desktopControl.ts b/ui/src/components/sandbox-desktop/desktopControl.ts
 new file mode 100644
-index 00000000..9115bb0f
+index 00000000..f7f3baec
 --- /dev/null
 +++ b/ui/src/components/sandbox-desktop/desktopControl.ts
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,76 @@
 +import type { DesktopControlOwner } from "@/api";
 +
 +/**
@@ -2168,6 +2344,17 @@ index 00000000..9115bb0f
 + */
 +export const RENEW_CONTROL_MS = 45_000;
 +
++/**
++ * How long to wait before each automatic reconnect, after a live connection was lost.
++ *
++ * A little over a minute in all: long enough for a controller rollout or a sleeping
++ * laptop, short enough that a desktop which is really gone stops being retried.
++ */
++export const RECONNECT_DELAYS_MS: readonly number[] = [1_000, 2_000, 5_000, 10_000, 20_000, 30_000];
++
++/** A connection that lasted this long was a real one, and the next loss starts counting afresh. */
++export const STABLE_CONNECTION_MS = 10_000;
++
 +/** Whether the viewer withholds this person's mouse and keyboard. */
 +export function viewOnlyFor(mode: DesktopMode): boolean {
 +  return mode === "watching";
@@ -2178,7 +2365,16 @@ index 00000000..9115bb0f
 +  return mode === "driving" ? "human" : "agent";
 +}
 +
-+export function hintFor(mode: DesktopMode): string {
++/**
++ * What the mode means right now. Before a connection it means nothing yet: the sandbox
++ * has not been told, so claiming the agent is blocked would be untrue.
++ */
++export function hintFor(mode: DesktopMode, connected: boolean): string {
++  if (!connected) {
++    return mode === "driving"
++      ? "Not connected. You will have the mouse and keyboard once it is."
++      : "Not connected. You will be watching once it is.";
++  }
 +  return DESKTOP_MODES.find((entry) => entry.value === mode)?.hint ?? "";
 +}
 +
@@ -2485,7 +2681,7 @@ index 00000000..20f161df
 +  };
 +}
 diff --git a/ui/src/generated/kagent/api/v1/sandboxes_pb.ts b/ui/src/generated/kagent/api/v1/sandboxes_pb.ts
-index 5d1bdb3c..8e2981e1 100644
+index 5d1bdb3c..ef4a694d 100644
 --- a/ui/src/generated/kagent/api/v1/sandboxes_pb.ts
 +++ b/ui/src/generated/kagent/api/v1/sandboxes_pb.ts
 @@ -19,7 +19,7 @@ import type { Message } from "@bufbuild/protobuf";
@@ -2493,7 +2689,7 @@ index 5d1bdb3c..8e2981e1 100644
   */
  export const file_kagent_api_v1_sandboxes: GenFile = /*@__PURE__*/
 -  fileDesc("Ch1rYWdlbnQvYXBpL3YxL3NhbmRib3hlcy5wcm90bxINa2FnZW50LmFwaS52MSKkAwoHU2FuZGJveBIKCgJpZBgBIAEoCRIPCgdjcmVhdG9yGAIgASgJEjoKEHNhbmRib3hfdGVtcGxhdGUYAyABKAsyIC5rYWdlbnQuYXBpLnYxLlJlc291cmNlUmVmZXJlbmNlEhkKEXByZXBhcmVkX3JldmlzaW9uGAQgASgJEioKBXN0YXRlGAUgASgOMhsua2FnZW50LmFwaS52MS5SdW50aW1lU3RhdGUSMgoJb3BlcmF0aW9uGAYgASgOMh8ua2FnZW50LmFwaS52MS5SdW50aW1lT3BlcmF0aW9uEicKB2ZhaWx1cmUYByABKAsyFi5rYWdlbnQuYXBpLnYxLkZhaWx1cmUSDAoEbmFtZRgIIAEoCRIuCgpjcmVhdGVkX2F0GAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpleHBpcmVzX2F0GAsgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCLMAQoUQ3JlYXRlU2FuZGJveFJlcXVlc3QSQgoQc2FuZGJveF90ZW1wbGF0ZRgBIAEoCzIgLmthZ2VudC5hcGkudjEuUmVzb3VyY2VSZWZlcmVuY2VCBrpIA8gBARIeCgpyZXF1ZXN0X2lkGAIgASgJQgq6SAdyBRABGIABEhYKBG5hbWUYAyABKAlCCLpIBXIDGMgBEjgKA3R0bBgEIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbkIQukgNqgEKIgQIgKMFMgIIASJAChVDcmVhdGVTYW5kYm94UmVzcG9uc2USJwoHc2FuZGJveBgBIAEoCzIWLmthZ2VudC5hcGkudjEuU2FuZGJveCIxChFHZXRTYW5kYm94UmVxdWVzdBIcCgpzYW5kYm94X2lkGAEgASgJQgi6SAVyA7ABASI9ChJHZXRTYW5kYm94UmVzcG9uc2USJwoHc2FuZGJveBgBIAEoCzIWLmthZ2VudC5hcGkudjEuU2FuZGJveCJ8ChRMaXN0U2FuZGJveGVzUmVxdWVzdBIoCgRwYWdlGAEgASgLMhoua2FnZW50LmFwaS52MS5QYWdlUmVxdWVzdBI6ChBzYW5kYm94X3RlbXBsYXRlGAIgASgLMiAua2FnZW50LmFwaS52MS5SZXNvdXJjZVJlZmVyZW5jZSJtChVMaXN0U2FuZGJveGVzUmVzcG9uc2USKQoJc2FuZGJveGVzGAEgAygLMhYua2FnZW50LmFwaS52MS5TYW5kYm94EikKBHBhZ2UYAiABKAsyGy5rYWdlbnQuYXBpLnYxLlBhZ2VSZXNwb25zZSI1ChVTdXNwZW5kU2FuZGJveFJlcXVlc3QSHAoKc2FuZGJveF9pZBgBIAEoCUIIukgFcgOwAQEiQQoWU3VzcGVuZFNhbmRib3hSZXNwb25zZRInCgdzYW5kYm94GAEgASgLMhYua2FnZW50LmFwaS52MS5TYW5kYm94IjQKFFJlc3VtZVNhbmRib3hSZXF1ZXN0EhwKCnNhbmRib3hfaWQYASABKAlCCLpIBXIDsAEBIkAKFVJlc3VtZVNhbmRib3hSZXNwb25zZRInCgdzYW5kYm94GAEgASgLMhYua2FnZW50LmFwaS52MS5TYW5kYm94IjQKFERlbGV0ZVNhbmRib3hSZXF1ZXN0EhwKCnNhbmRib3hfaWQYASABKAlCCLpIBXIDsAEBIkAKFURlbGV0ZVNhbmRib3hSZXNwb25zZRInCgdzYW5kYm94GAEgASgLMhYua2FnZW50LmFwaS52MS5TYW5kYm94MrIECg5TYW5kYm94U2VydmljZRJaCg1DcmVhdGVTYW5kYm94EiMua2FnZW50LmFwaS52MS5DcmVhdGVTYW5kYm94UmVxdWVzdBokLmthZ2VudC5hcGkudjEuQ3JlYXRlU2FuZGJveFJlc3BvbnNlElEKCkdldFNhbmRib3gSIC5rYWdlbnQuYXBpLnYxLkdldFNhbmRib3hSZXF1ZXN0GiEua2FnZW50LmFwaS52MS5HZXRTYW5kYm94UmVzcG9uc2USWgoNTGlzdFNhbmRib3hlcxIjLmthZ2VudC5hcGkudjEuTGlzdFNhbmRib3hlc1JlcXVlc3QaJC5rYWdlbnQuYXBpLnYxLkxpc3RTYW5kYm94ZXNSZXNwb25zZRJdCg5TdXNwZW5kU2FuZGJveBIkLmthZ2VudC5hcGkudjEuU3VzcGVuZFNhbmRib3hSZXF1ZXN0GiUua2FnZW50LmFwaS52MS5TdXNwZW5kU2FuZGJveFJlc3BvbnNlEloKDVJlc3VtZVNhbmRib3gSIy5rYWdlbnQuYXBpLnYxLlJlc3VtZVNhbmRib3hSZXF1ZXN0GiQua2FnZW50LmFwaS52MS5SZXN1bWVTYW5kYm94UmVzcG9uc2USWgoNRGVsZXRlU2FuZGJveBIjLmthZ2VudC5hcGkudjEuRGVsZXRlU2FuZGJveFJlcXVlc3QaJC5rYWdlbnQuYXBpLnYxLkRlbGV0ZVNhbmRib3hSZXNwb25zZUI9WjtnaXRodWIuY29tL2thZ2VudC1kZXYva2FnZW50L2dvL2FwaS9nZW4va2FnZW50L2FwaS92MTthcGl2MWIGcHJvdG8z", [file_buf_validate_validate, file_google_protobuf_duration, file_google_protobuf_timestamp, file_kagent_api_v1_common, file_kagent_api_v1_runtime, file_kagent_api_v1_sessions]);
-+  fileDesc("Ch1rYWdlbnQvYXBpL3YxL3NhbmRib3hlcy5wcm90bxINa2FnZW50LmFwaS52MSLdAwoHU2FuZGJveBIKCgJpZBgBIAEoCRIPCgdjcmVhdG9yGAIgASgJEjoKEHNhbmRib3hfdGVtcGxhdGUYAyABKAsyIC5rYWdlbnQuYXBpLnYxLlJlc291cmNlUmVmZXJlbmNlEhkKEXByZXBhcmVkX3JldmlzaW9uGAQgASgJEioKBXN0YXRlGAUgASgOMhsua2FnZW50LmFwaS52MS5SdW50aW1lU3RhdGUSMgoJb3BlcmF0aW9uGAYgASgOMh8ua2FnZW50LmFwaS52MS5SdW50aW1lT3BlcmF0aW9uEicKB2ZhaWx1cmUYByABKAsyFi5rYWdlbnQuYXBpLnYxLkZhaWx1cmUSDAoEbmFtZRgIIAEoCRIuCgpjcmVhdGVkX2F0GAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpleHBpcmVzX2F0GAsgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI3CgxhZ2VudF9hY2Nlc3MYDCABKAsyIS5rYWdlbnQuYXBpLnYxLlNhbmRib3hBZ2VudEFjY2VzcyL8AQoSU2FuZGJveEFnZW50QWNjZXNzEhIKCnJlc3RyaWN0ZWQYASABKAgSOgoGYWdlbnRzGAIgAygLMiAua2FnZW50LmFwaS52MS5SZXNvdXJjZVJlZmVyZW5jZUIIukgFkgECECA6lQG6SJEBGo4BCi5zYW5kYm94X2FnZW50X2FjY2Vzcy5hZ2VudHNfcmVxdWlyZV9yZXN0cmljdGVkEjFhZ2VudHMgbWF5IGJlIGxpc3RlZCBvbmx5IHdoZW4gcmVzdHJpY3RlZCBpcyB0cnVlGil0aGlzLnJlc3RyaWN0ZWQgfHwgc2l6ZSh0aGlzLmFnZW50cykgPT0gMCKFAgoUQ3JlYXRlU2FuZGJveFJlcXVlc3QSQgoQc2FuZGJveF90ZW1wbGF0ZRgBIAEoCzIgLmthZ2VudC5hcGkudjEuUmVzb3VyY2VSZWZlcmVuY2VCBrpIA8gBARIeCgpyZXF1ZXN0X2lkGAIgASgJQgq6SAdyBRABGIABEhYKBG5hbWUYAyABKAlCCLpIBXIDGMgBEjgKA3R0bBgEIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbkIQukgNqgEKIgQIgKMFMgIIARI3CgxhZ2VudF9hY2Nlc3MYBSABKAsyIS5rYWdlbnQuYXBpLnYxLlNhbmRib3hBZ2VudEFjY2VzcyJAChVDcmVhdGVTYW5kYm94UmVzcG9uc2USJwoHc2FuZGJveBgBIAEoCzIWLmthZ2VudC5hcGkudjEuU2FuZGJveCIxChFHZXRTYW5kYm94UmVxdWVzdBIcCgpzYW5kYm94X2lkGAEgASgJQgi6SAVyA7ABASI9ChJHZXRTYW5kYm94UmVzcG9uc2USJwoHc2FuZGJveBgBIAEoCzIWLmthZ2VudC5hcGkudjEuU2FuZGJveCJ8ChRMaXN0U2FuZGJveGVzUmVxdWVzdBIoCgRwYWdlGAEgASgLMhoua2FnZW50LmFwaS52MS5QYWdlUmVxdWVzdBI6ChBzYW5kYm94X3RlbXBsYXRlGAIgASgLMiAua2FnZW50LmFwaS52MS5SZXNvdXJjZVJlZmVyZW5jZSJtChVMaXN0U2FuZGJveGVzUmVzcG9uc2USKQoJc2FuZGJveGVzGAEgAygLMhYua2FnZW50LmFwaS52MS5TYW5kYm94EikKBHBhZ2UYAiABKAsyGy5rYWdlbnQuYXBpLnYxLlBhZ2VSZXNwb25zZSI1ChVTdXNwZW5kU2FuZGJveFJlcXVlc3QSHAoKc2FuZGJveF9pZBgBIAEoCUIIukgFcgOwAQEiQQoWU3VzcGVuZFNhbmRib3hSZXNwb25zZRInCgdzYW5kYm94GAEgASgLMhYua2FnZW50LmFwaS52MS5TYW5kYm94IjQKFFJlc3VtZVNhbmRib3hSZXF1ZXN0EhwKCnNhbmRib3hfaWQYASABKAlCCLpIBXIDsAEBIkAKFVJlc3VtZVNhbmRib3hSZXNwb25zZRInCgdzYW5kYm94GAEgASgLMhYua2FnZW50LmFwaS52MS5TYW5kYm94IjQKFERlbGV0ZVNhbmRib3hSZXF1ZXN0EhwKCnNhbmRib3hfaWQYASABKAlCCLpIBXIDsAEBIkAKFURlbGV0ZVNhbmRib3hSZXNwb25zZRInCgdzYW5kYm94GAEgASgLMhYua2FnZW50LmFwaS52MS5TYW5kYm94MrIECg5TYW5kYm94U2VydmljZRJaCg1DcmVhdGVTYW5kYm94EiMua2FnZW50LmFwaS52MS5DcmVhdGVTYW5kYm94UmVxdWVzdBokLmthZ2VudC5hcGkudjEuQ3JlYXRlU2FuZGJveFJlc3BvbnNlElEKCkdldFNhbmRib3gSIC5rYWdlbnQuYXBpLnYxLkdldFNhbmRib3hSZXF1ZXN0GiEua2FnZW50LmFwaS52MS5HZXRTYW5kYm94UmVzcG9uc2USWgoNTGlzdFNhbmRib3hlcxIjLmthZ2VudC5hcGkudjEuTGlzdFNhbmRib3hlc1JlcXVlc3QaJC5rYWdlbnQuYXBpLnYxLkxpc3RTYW5kYm94ZXNSZXNwb25zZRJdCg5TdXNwZW5kU2FuZGJveBIkLmthZ2VudC5hcGkudjEuU3VzcGVuZFNhbmRib3hSZXF1ZXN0GiUua2FnZW50LmFwaS52MS5TdXNwZW5kU2FuZGJveFJlc3BvbnNlEloKDVJlc3VtZVNhbmRib3gSIy5rYWdlbnQuYXBpLnYxLlJlc3VtZVNhbmRib3hSZXF1ZXN0GiQua2FnZW50LmFwaS52MS5SZXN1bWVTYW5kYm94UmVzcG9uc2USWgoNRGVsZXRlU2FuZGJveBIjLmthZ2VudC5hcGkudjEuRGVsZXRlU2FuZGJveFJlcXVlc3QaJC5rYWdlbnQuYXBpLnYxLkRlbGV0ZVNhbmRib3hSZXNwb25zZUI9WjtnaXRodWIuY29tL2thZ2VudC1kZXYva2FnZW50L2dvL2FwaS9nZW4va2FnZW50L2FwaS92MTthcGl2MWIGcHJvdG8z", [file_buf_validate_validate, file_google_protobuf_duration, file_google_protobuf_timestamp, file_kagent_api_v1_common, file_kagent_api_v1_runtime, file_kagent_api_v1_sessions]);
++  fileDesc("Ch1rYWdlbnQvYXBpL3YxL3NhbmRib3hlcy5wcm90bxINa2FnZW50LmFwaS52MSLdAwoHU2FuZGJveBIKCgJpZBgBIAEoCRIPCgdjcmVhdG9yGAIgASgJEjoKEHNhbmRib3hfdGVtcGxhdGUYAyABKAsyIC5rYWdlbnQuYXBpLnYxLlJlc291cmNlUmVmZXJlbmNlEhkKEXByZXBhcmVkX3JldmlzaW9uGAQgASgJEioKBXN0YXRlGAUgASgOMhsua2FnZW50LmFwaS52MS5SdW50aW1lU3RhdGUSMgoJb3BlcmF0aW9uGAYgASgOMh8ua2FnZW50LmFwaS52MS5SdW50aW1lT3BlcmF0aW9uEicKB2ZhaWx1cmUYByABKAsyFi5rYWdlbnQuYXBpLnYxLkZhaWx1cmUSDAoEbmFtZRgIIAEoCRIuCgpjcmVhdGVkX2F0GAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpleHBpcmVzX2F0GAsgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI3CgxhZ2VudF9hY2Nlc3MYDCABKAsyIS5rYWdlbnQuYXBpLnYxLlNhbmRib3hBZ2VudEFjY2VzcyL8AQoSU2FuZGJveEFnZW50QWNjZXNzEhIKCnJlc3RyaWN0ZWQYASABKAgSOgoGYWdlbnRzGAIgAygLMiAua2FnZW50LmFwaS52MS5SZXNvdXJjZVJlZmVyZW5jZUIIukgFkgECECA6lQG6SJEBGo4BCi5zYW5kYm94X2FnZW50X2FjY2Vzcy5hZ2VudHNfcmVxdWlyZV9yZXN0cmljdGVkEjFhZ2VudHMgbWF5IGJlIGxpc3RlZCBvbmx5IHdoZW4gcmVzdHJpY3RlZCBpcyB0cnVlGil0aGlzLnJlc3RyaWN0ZWQgfHwgc2l6ZSh0aGlzLmFnZW50cykgPT0gMCKFAgoUQ3JlYXRlU2FuZGJveFJlcXVlc3QSQgoQc2FuZGJveF90ZW1wbGF0ZRgBIAEoCzIgLmthZ2VudC5hcGkudjEuUmVzb3VyY2VSZWZlcmVuY2VCBrpIA8gBARIeCgpyZXF1ZXN0X2lkGAIgASgJQgq6SAdyBRABGIABEhYKBG5hbWUYAyABKAlCCLpIBXIDGMgBEjgKA3R0bBgEIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbkIQukgNqgEKIgQIgKMFMgIIARI3CgxhZ2VudF9hY2Nlc3MYBSABKAsyIS5rYWdlbnQuYXBpLnYxLlNhbmRib3hBZ2VudEFjY2VzcyJAChVDcmVhdGVTYW5kYm94UmVzcG9uc2USJwoHc2FuZGJveBgBIAEoCzIWLmthZ2VudC5hcGkudjEuU2FuZGJveCIxChFHZXRTYW5kYm94UmVxdWVzdBIcCgpzYW5kYm94X2lkGAEgASgJQgi6SAVyA7ABASI9ChJHZXRTYW5kYm94UmVzcG9uc2USJwoHc2FuZGJveBgBIAEoCzIWLmthZ2VudC5hcGkudjEuU2FuZGJveCJ8ChRMaXN0U2FuZGJveGVzUmVxdWVzdBIoCgRwYWdlGAEgASgLMhoua2FnZW50LmFwaS52MS5QYWdlUmVxdWVzdBI6ChBzYW5kYm94X3RlbXBsYXRlGAIgASgLMiAua2FnZW50LmFwaS52MS5SZXNvdXJjZVJlZmVyZW5jZSJtChVMaXN0U2FuZGJveGVzUmVzcG9uc2USKQoJc2FuZGJveGVzGAEgAygLMhYua2FnZW50LmFwaS52MS5TYW5kYm94EikKBHBhZ2UYAiABKAsyGy5rYWdlbnQuYXBpLnYxLlBhZ2VSZXNwb25zZSKSAgoUVXBkYXRlU2FuZGJveFJlcXVlc3QSHAoKc2FuZGJveF9pZBgBIAEoCUIIukgFcgOwAQESOAoDdHRsGAIgASgLMhkuZ29vZ2xlLnByb3RvYnVmLkR1cmF0aW9uQhC6SA2qAQoiBAiAowUyAggBEjcKDGFnZW50X2FjY2VzcxgDIAEoCzIhLmthZ2VudC5hcGkudjEuU2FuZGJveEFnZW50QWNjZXNzOmm6SGYaZAogdXBkYXRlX3NhbmRib3guY2hhbmdlc19zb21ldGhpbmcSF3NldCB0dGwgb3IgYWdlbnRfYWNjZXNzGidoYXModGhpcy50dGwpIHx8IGhhcyh0aGlzLmFnZW50X2FjY2VzcykiQAoVVXBkYXRlU2FuZGJveFJlc3BvbnNlEicKB3NhbmRib3gYASABKAsyFi5rYWdlbnQuYXBpLnYxLlNhbmRib3giNQoVU3VzcGVuZFNhbmRib3hSZXF1ZXN0EhwKCnNhbmRib3hfaWQYASABKAlCCLpIBXIDsAEBIkEKFlN1c3BlbmRTYW5kYm94UmVzcG9uc2USJwoHc2FuZGJveBgBIAEoCzIWLmthZ2VudC5hcGkudjEuU2FuZGJveCI0ChRSZXN1bWVTYW5kYm94UmVxdWVzdBIcCgpzYW5kYm94X2lkGAEgASgJQgi6SAVyA7ABASJAChVSZXN1bWVTYW5kYm94UmVzcG9uc2USJwoHc2FuZGJveBgBIAEoCzIWLmthZ2VudC5hcGkudjEuU2FuZGJveCI0ChREZWxldGVTYW5kYm94UmVxdWVzdBIcCgpzYW5kYm94X2lkGAEgASgJQgi6SAVyA7ABASJAChVEZWxldGVTYW5kYm94UmVzcG9uc2USJwoHc2FuZGJveBgBIAEoCzIWLmthZ2VudC5hcGkudjEuU2FuZGJveDKOBQoOU2FuZGJveFNlcnZpY2USWgoNQ3JlYXRlU2FuZGJveBIjLmthZ2VudC5hcGkudjEuQ3JlYXRlU2FuZGJveFJlcXVlc3QaJC5rYWdlbnQuYXBpLnYxLkNyZWF0ZVNhbmRib3hSZXNwb25zZRJRCgpHZXRTYW5kYm94EiAua2FnZW50LmFwaS52MS5HZXRTYW5kYm94UmVxdWVzdBohLmthZ2VudC5hcGkudjEuR2V0U2FuZGJveFJlc3BvbnNlEloKDUxpc3RTYW5kYm94ZXMSIy5rYWdlbnQuYXBpLnYxLkxpc3RTYW5kYm94ZXNSZXF1ZXN0GiQua2FnZW50LmFwaS52MS5MaXN0U2FuZGJveGVzUmVzcG9uc2USWgoNVXBkYXRlU2FuZGJveBIjLmthZ2VudC5hcGkudjEuVXBkYXRlU2FuZGJveFJlcXVlc3QaJC5rYWdlbnQuYXBpLnYxLlVwZGF0ZVNhbmRib3hSZXNwb25zZRJdCg5TdXNwZW5kU2FuZGJveBIkLmthZ2VudC5hcGkudjEuU3VzcGVuZFNhbmRib3hSZXF1ZXN0GiUua2FnZW50LmFwaS52MS5TdXNwZW5kU2FuZGJveFJlc3BvbnNlEloKDVJlc3VtZVNhbmRib3gSIy5rYWdlbnQuYXBpLnYxLlJlc3VtZVNhbmRib3hSZXF1ZXN0GiQua2FnZW50LmFwaS52MS5SZXN1bWVTYW5kYm94UmVzcG9uc2USWgoNRGVsZXRlU2FuZGJveBIjLmthZ2VudC5hcGkudjEuRGVsZXRlU2FuZGJveFJlcXVlc3QaJC5rYWdlbnQuYXBpLnYxLkRlbGV0ZVNhbmRib3hSZXNwb25zZUI9WjtnaXRodWIuY29tL2thZ2VudC1kZXYva2FnZW50L2dvL2FwaS9nZW4va2FnZW50L2FwaS92MTthcGl2MWIGcHJvdG8z", [file_buf_validate_validate, file_google_protobuf_duration, file_google_protobuf_timestamp, file_kagent_api_v1_common, file_kagent_api_v1_runtime, file_kagent_api_v1_sessions]);
  
  /**
   * @generated from message kagent.api.v1.Sandbox
@@ -2607,71 +2803,141 @@ index 5d1bdb3c..8e2981e1 100644
  
  /**
   * @generated from message kagent.api.v1.ListSandboxesResponse
-@@ -215,7 +259,7 @@ export type ListSandboxesResponse = Message<"kagent.api.v1.ListSandboxesResponse
+@@ -215,7 +259,59 @@ export type ListSandboxesResponse = Message<"kagent.api.v1.ListSandboxesResponse
   * Use `create(ListSandboxesResponseSchema)` to create a new message.
   */
  export const ListSandboxesResponseSchema: GenMessage<ListSandboxesResponse> = /*@__PURE__*/
 -  messageDesc(file_kagent_api_v1_sandboxes, 6);
 +  messageDesc(file_kagent_api_v1_sandboxes, 7);
++
++/**
++ * @generated from message kagent.api.v1.UpdateSandboxRequest
++ */
++export type UpdateSandboxRequest = Message<"kagent.api.v1.UpdateSandboxRequest"> & {
++  /**
++   * @generated from field: string sandbox_id = 1;
++   */
++  sandboxId: string;
++
++  /**
++   * New lifetime, counted from now. Omission keeps the current expiration.
++   * Lifetime since creation never exceeds the operator's maximum: a longer
++   * request is cut to it, and the response carries the resulting expires_at.
++   *
++   * @generated from field: google.protobuf.Duration ttl = 2;
++   */
++  ttl?: Duration | undefined;
++
++  /**
++   * Replaces the agent access. Omission keeps it. An agent no longer admitted
++   * also loses the calls it has open, within seconds; processes it started keep
++   * running.
++   *
++   * @generated from field: kagent.api.v1.SandboxAgentAccess agent_access = 3;
++   */
++  agentAccess?: SandboxAgentAccess | undefined;
++};
++
++/**
++ * Describes the message kagent.api.v1.UpdateSandboxRequest.
++ * Use `create(UpdateSandboxRequestSchema)` to create a new message.
++ */
++export const UpdateSandboxRequestSchema: GenMessage<UpdateSandboxRequest> = /*@__PURE__*/
++  messageDesc(file_kagent_api_v1_sandboxes, 8);
++
++/**
++ * @generated from message kagent.api.v1.UpdateSandboxResponse
++ */
++export type UpdateSandboxResponse = Message<"kagent.api.v1.UpdateSandboxResponse"> & {
++  /**
++   * @generated from field: kagent.api.v1.Sandbox sandbox = 1;
++   */
++  sandbox?: Sandbox | undefined;
++};
++
++/**
++ * Describes the message kagent.api.v1.UpdateSandboxResponse.
++ * Use `create(UpdateSandboxResponseSchema)` to create a new message.
++ */
++export const UpdateSandboxResponseSchema: GenMessage<UpdateSandboxResponse> = /*@__PURE__*/
++  messageDesc(file_kagent_api_v1_sandboxes, 9);
  
  /**
   * @generated from message kagent.api.v1.SuspendSandboxRequest
-@@ -232,7 +276,7 @@ export type SuspendSandboxRequest = Message<"kagent.api.v1.SuspendSandboxRequest
+@@ -232,7 +328,7 @@ export type SuspendSandboxRequest = Message<"kagent.api.v1.SuspendSandboxRequest
   * Use `create(SuspendSandboxRequestSchema)` to create a new message.
   */
  export const SuspendSandboxRequestSchema: GenMessage<SuspendSandboxRequest> = /*@__PURE__*/
 -  messageDesc(file_kagent_api_v1_sandboxes, 7);
-+  messageDesc(file_kagent_api_v1_sandboxes, 8);
++  messageDesc(file_kagent_api_v1_sandboxes, 10);
  
  /**
   * @generated from message kagent.api.v1.SuspendSandboxResponse
-@@ -249,7 +293,7 @@ export type SuspendSandboxResponse = Message<"kagent.api.v1.SuspendSandboxRespon
+@@ -249,7 +345,7 @@ export type SuspendSandboxResponse = Message<"kagent.api.v1.SuspendSandboxRespon
   * Use `create(SuspendSandboxResponseSchema)` to create a new message.
   */
  export const SuspendSandboxResponseSchema: GenMessage<SuspendSandboxResponse> = /*@__PURE__*/
 -  messageDesc(file_kagent_api_v1_sandboxes, 8);
-+  messageDesc(file_kagent_api_v1_sandboxes, 9);
++  messageDesc(file_kagent_api_v1_sandboxes, 11);
  
  /**
   * @generated from message kagent.api.v1.ResumeSandboxRequest
-@@ -266,7 +310,7 @@ export type ResumeSandboxRequest = Message<"kagent.api.v1.ResumeSandboxRequest">
+@@ -266,7 +362,7 @@ export type ResumeSandboxRequest = Message<"kagent.api.v1.ResumeSandboxRequest">
   * Use `create(ResumeSandboxRequestSchema)` to create a new message.
   */
  export const ResumeSandboxRequestSchema: GenMessage<ResumeSandboxRequest> = /*@__PURE__*/
 -  messageDesc(file_kagent_api_v1_sandboxes, 9);
-+  messageDesc(file_kagent_api_v1_sandboxes, 10);
++  messageDesc(file_kagent_api_v1_sandboxes, 12);
  
  /**
   * @generated from message kagent.api.v1.ResumeSandboxResponse
-@@ -283,7 +327,7 @@ export type ResumeSandboxResponse = Message<"kagent.api.v1.ResumeSandboxResponse
+@@ -283,7 +379,7 @@ export type ResumeSandboxResponse = Message<"kagent.api.v1.ResumeSandboxResponse
   * Use `create(ResumeSandboxResponseSchema)` to create a new message.
   */
  export const ResumeSandboxResponseSchema: GenMessage<ResumeSandboxResponse> = /*@__PURE__*/
 -  messageDesc(file_kagent_api_v1_sandboxes, 10);
-+  messageDesc(file_kagent_api_v1_sandboxes, 11);
++  messageDesc(file_kagent_api_v1_sandboxes, 13);
  
  /**
   * @generated from message kagent.api.v1.DeleteSandboxRequest
-@@ -300,7 +344,7 @@ export type DeleteSandboxRequest = Message<"kagent.api.v1.DeleteSandboxRequest">
+@@ -300,7 +396,7 @@ export type DeleteSandboxRequest = Message<"kagent.api.v1.DeleteSandboxRequest">
   * Use `create(DeleteSandboxRequestSchema)` to create a new message.
   */
  export const DeleteSandboxRequestSchema: GenMessage<DeleteSandboxRequest> = /*@__PURE__*/
 -  messageDesc(file_kagent_api_v1_sandboxes, 11);
-+  messageDesc(file_kagent_api_v1_sandboxes, 12);
++  messageDesc(file_kagent_api_v1_sandboxes, 14);
  
  /**
   * @generated from message kagent.api.v1.DeleteSandboxResponse
-@@ -317,7 +361,7 @@ export type DeleteSandboxResponse = Message<"kagent.api.v1.DeleteSandboxResponse
+@@ -317,7 +413,7 @@ export type DeleteSandboxResponse = Message<"kagent.api.v1.DeleteSandboxResponse
   * Use `create(DeleteSandboxResponseSchema)` to create a new message.
   */
  export const DeleteSandboxResponseSchema: GenMessage<DeleteSandboxResponse> = /*@__PURE__*/
 -  messageDesc(file_kagent_api_v1_sandboxes, 12);
-+  messageDesc(file_kagent_api_v1_sandboxes, 13);
++  messageDesc(file_kagent_api_v1_sandboxes, 15);
  
  /**
   * SandboxService owns standalone scratch environments. Guest calls cannot target
+@@ -358,6 +454,17 @@ export const SandboxService: GenService<{
+     input: typeof ListSandboxesRequestSchema;
+     output: typeof ListSandboxesResponseSchema;
+   },
++  /**
++   * UpdateSandbox changes a live sandbox's expiration or agent access. Only the
++   * creator calling directly may use it; an agent is refused.
++   *
++   * @generated from rpc kagent.api.v1.SandboxService.UpdateSandbox
++   */
++  updateSandbox: {
++    methodKind: "unary";
++    input: typeof UpdateSandboxRequestSchema;
++    output: typeof UpdateSandboxResponseSchema;
++  },
+   /**
+    * @generated from rpc kagent.api.v1.SandboxService.SuspendSandbox
+    */
 diff --git a/ui/src/mocks/fixtures.ts b/ui/src/mocks/fixtures.ts
-index fea2b8f1..463be7d9 100644
+index fea2b8f1..d60b990d 100644
 --- a/ui/src/mocks/fixtures.ts
 +++ b/ui/src/mocks/fixtures.ts
 @@ -27,6 +27,7 @@ import type { Agent, AgentSpec, AgentStatus } from "@/api/domain/agents";
@@ -2717,7 +2983,7 @@ index fea2b8f1..463be7d9 100644
  /** Only the fields the UI reads; a real SandboxTemplate also carries workload and substrate. */
  export const mockSandboxTemplates: SandboxTemplate[] = [
    sandboxTemplate("kagent", "python-sandbox", ["github-api", "retired-mirror"], {
-@@ -1196,4 +1210,85 @@ export const mockSandboxTemplates: SandboxTemplate[] = [
+@@ -1196,4 +1210,97 @@ export const mockSandboxTemplates: SandboxTemplate[] = [
      reason: "Applied",
      message: "All egress grants are admitted",
    }),
@@ -2779,6 +3045,18 @@ index fea2b8f1..463be7d9 100644
 +    agentAccess: SHARED,
 +  },
 +  {
++    // Suspended: its files are kept and it can be resumed.
++    id: "5b7d9e13-6f20-4c84-9a1b-2c3d4e5f6a06",
++    name: "Paused research",
++    creator: MOCK_INSTANCE_CREATOR,
++    template: "kagent/desktop-sandbox",
++    state: "suspended",
++    operation: "unspecified",
++    createdAt: minutesFromNow(-120),
++    expiresAt: minutesFromNow(240),
++    agentAccess: SHARED,
++  },
++  {
 +    id: "f09b6e71-4a5c-4d82-b3e4-5f6a7b8c9d04",
 +    name: "Out of capacity",
 +    creator: MOCK_INSTANCE_CREATOR,
@@ -2804,7 +3082,7 @@ index fea2b8f1..463be7d9 100644
 +  },
  ];
 diff --git a/ui/src/mocks/mockBackend.test.ts b/ui/src/mocks/mockBackend.test.ts
-index 56efadca..b5ffbd4f 100644
+index 56efadca..fa5f02c4 100644
 --- a/ui/src/mocks/mockBackend.test.ts
 +++ b/ui/src/mocks/mockBackend.test.ts
 @@ -20,8 +20,9 @@ import { clearApiExtensions } from "@/api/extensionPoints";
@@ -2818,7 +3096,7 @@ index 56efadca..b5ffbd4f 100644
  import { DISPOSABLE_CHECKPOINT, SEEDED_CHECKPOINT } from "./state";
  
  beforeAll(() => setApiTransport(mockTransport));
-@@ -215,6 +216,19 @@ const INPUTS = {
+@@ -215,6 +216,21 @@ const INPUTS = {
    "egressPolicies.delete": { namespace: "platform", name: "package-mirrors" },
    "sandboxTemplates.list": {},
  
@@ -2832,13 +3110,15 @@ index 56efadca..b5ffbd4f 100644
 +  },
 +  // One nothing else here reads: the sweep is concurrent.
 +  "sandboxes.delete": { id: "f09b6e71-4a5c-4d82-b3e4-5f6a7b8c9d04" },
++  "sandboxes.update": { id: "c47a9d50-2e3f-4b61-a7c8-9d0e1f2a3b03", ttlSeconds: 7200 },
++  "sandboxes.resume": { id: "5b7d9e13-6f20-4c84-9a1b-2c3d4e5f6a06" },
 +  "sandboxes.startDesktop": { id: "3d5f8a12-7c44-4e0b-9b1a-6f2e0c8d4a01" },
 +  "sandboxes.setDesktopControl": { id: "3d5f8a12-7c44-4e0b-9b1a-6f2e0c8d4a01", owner: "human" as const },
 +
    "agentInstances.rename": {
  
      id: "6f1c9d20-1b7a-4a1e-9a3f-2c0d8e5b1a44",
-@@ -360,6 +374,89 @@ describe("the fixture backend", () => {
+@@ -360,6 +376,89 @@ describe("the fixture backend", () => {
      expect(all.length).toBeGreaterThan(scoped.length);
    });
  
@@ -2985,7 +3265,7 @@ index f3a55b23..b3fedd9d 100644
 +  markDeleted(sandboxKey(id));
 +}
 diff --git a/ui/src/mocks/transport.ts b/ui/src/mocks/transport.ts
-index 34189389..808985fe 100644
+index 34189389..6f07294b 100644
 --- a/ui/src/mocks/transport.ts
 +++ b/ui/src/mocks/transport.ts
 @@ -91,6 +91,9 @@ import { ToolService } from "@/generated/kagent/api/v1/tools_pb";
@@ -3008,7 +3288,7 @@ index 34189389..808985fe 100644
    allModels,
    allPromptDetails,
    allPromptSummaries,
-@@ -1922,3 +1928,182 @@ on(SandboxTemplateService.method.listSandboxTemplates, (input, call) => {
+@@ -1922,3 +1928,211 @@ on(SandboxTemplateService.method.listSandboxTemplates, (input, call) => {
        })),
    };
  });
@@ -3105,12 +3385,41 @@ index 34189389..808985fe 100644
 +    state: "ready",
 +    operation: "unspecified",
 +    createdAt: new Date(now).toISOString(),
-+    expiresAt: new Date(now + 60 * 60_000).toISOString(),
++    expiresAt: new Date(now + Number(input.ttl?.seconds ?? 3600n) * 1000).toISOString(),
 +    agentAccess: normalizeAgentAccess(access),
 +  });
 +  sandboxByRequest.set(input.requestId, sandbox.id);
 +  return { sandbox: sandboxMessage(sandbox) };
 +});
++
++/** The operator's maximum lifetime since creation, at the controller's default. */
++const MOCK_MAX_SANDBOX_TTL_MS = 24 * 60 * 60_000;
++
++on(SandboxService.method.updateSandbox, (input, call) => {
++  const sandbox = sandboxFor(input.sandboxId, call);
++  if (!input.ttl && !input.agentAccess) {
++    throw new ConnectError("set ttl or agent_access", Code.InvalidArgument);
++  }
++  if (new Date(sandbox.expiresAt).getTime() <= Date.now()) {
++    throw new ConnectError("Sandbox is expired", Code.FailedPrecondition);
++  }
++  const limit = new Date(sandbox.createdAt).getTime() + MOCK_MAX_SANDBOX_TTL_MS;
++  return {
++    sandbox: sandboxMessage(
++      saveSandbox({
++        ...sandbox,
++        expiresAt: input.ttl
++          ? new Date(Math.min(Date.now() + Number(input.ttl.seconds) * 1000, limit)).toISOString()
++          : sandbox.expiresAt,
++        agentAccess: input.agentAccess ? normalizeAgentAccess(input.agentAccess) : sandbox.agentAccess,
++      }),
++    ),
++  };
++});
++
++on(SandboxService.method.resumeSandbox, (input, call) => ({
++  sandbox: sandboxMessage(saveSandbox({ ...sandboxFor(input.sandboxId, call), state: "ready", operation: "unspecified" })),
++}));
 +
 +on(SandboxService.method.deleteSandbox, (input, call) => {
 +  const sandbox = sandboxFor(input.sandboxId, call);
@@ -3299,22 +3608,325 @@ index 7260df9e..ffcbe189 100644
        </div>
  
        <ConversationDetailsModal
+diff --git a/ui/src/pages/desktops/AgentAccessFields.tsx b/ui/src/pages/desktops/AgentAccessFields.tsx
+new file mode 100644
+index 00000000..ee2dad2d
+--- /dev/null
++++ b/ui/src/pages/desktops/AgentAccessFields.tsx
+@@ -0,0 +1,107 @@
++import { useMemo } from "react";
++import type { ComponentProps } from "react";
++import { Radio, Select, Typography } from "antd";
++import { useTheme } from "@emotion/react";
++import { ReadError } from "@/components/common/ReadError";
++import { FormField } from "@/components/form/FormField";
++import { useAgentsAcrossNamespaces } from "@/api";
++import type { AgentAccessChoice } from "./agentAccessChoice";
++
++const { Text } = Typography;
++
++/**
++ * Which agents may use a desktop.
++ *
++ * "Only chosen agents" with nobody chosen is a real answer — a desktop no agent can
++ * use — and is kept as such, not folded back into the default.
++ */
++export function AgentAccessFields({
++  value,
++  onChange,
++  agentsField,
++}: {
++  value: AgentAccessChoice;
++  onChange: (next: AgentAccessChoice) => void;
++  /** Validation props for the agents field. */
++  agentsField: Partial<ComponentProps<typeof FormField>>;
++}) {
++  const theme = useTheme();
++  // Every namespace the caller may read, as the Agents page lists them.
++  const agents = useAgentsAcrossNamespaces(null);
++  const agentOptions = useMemo(
++    () => (agents.data ?? []).map((agent) => ({ value: agent.ref, label: agent.ref })),
++    [agents.data],
++  );
++
++  return (
++    <>
++      <FormField label="Agent access" required htmlFor="desktop-access-field">
++        <Radio.Group
++          id="desktop-access-field"
++          aria-label="Agent access"
++          data-testid="desktop-access"
++          value={value.restricted ? "chosen" : "all"}
++          onChange={(event) => onChange({ ...value, restricted: event.target.value === "chosen" })}
++          css={{ display: "flex", flexDirection: "column", gap: theme.space(2) }}
++          options={[
++            {
++              value: "all",
++              label: (
++                <span data-testid="desktop-access-all">
++                  All my agents
++                  <Text css={{ display: "block", color: theme.color.textMuted, fontSize: 12 }}>
++                    Any agent you talk to can use this desktop.
++                  </Text>
++                </span>
++              ),
++            },
++            {
++              value: "chosen",
++              label: (
++                <span data-testid="desktop-access-chosen">
++                  Only chosen agents
++                  <Text css={{ display: "block", color: theme.color.textMuted, fontSize: 12 }}>
++                    Only these agents can see or use it. You can always use it yourself. Leave
++                    empty to keep it to yourself.
++                  </Text>
++                </span>
++              ),
++            },
++          ]}
++        />
++      </FormField>
++      {value.restricted ? (
++        <FormField label="Agents" required={false} {...agentsField}>
++          <Select
++            id="desktop-access-agents-field"
++            data-testid="desktop-access-agents"
++            mode="multiple"
++            css={{ width: "100%" }}
++            showSearch
++            optionFilterProp="value"
++            placeholder={
++              agents.error
++                ? "Could not load your agents"
++                : agents.isEmpty
++                  ? "You have no agents"
++                  : "No agents: only you can use it"
++            }
++            loading={agents.isLoading}
++            value={value.agentRefs}
++            options={agentOptions}
++            onChange={(agentRefs: string[]) => onChange({ ...value, agentRefs })}
++          />
++        </FormField>
++      ) : null}
++      {value.restricted && agents.error ? (
++        <ReadError
++          resource="agents"
++          error={agents.error}
++          type="warning"
++          testId="desktop-access-agents-error"
++          onRetry={agents.refresh}
++        />
++      ) : null}
++    </>
++  );
++}
+diff --git a/ui/src/pages/desktops/DesktopExpiry.tsx b/ui/src/pages/desktops/DesktopExpiry.tsx
+new file mode 100644
+index 00000000..19efa066
+--- /dev/null
++++ b/ui/src/pages/desktops/DesktopExpiry.tsx
+@@ -0,0 +1,58 @@
++import { useEffect, useState } from "react";
++import { Alert, Button, Typography } from "antd";
++import { useTheme } from "@emotion/react";
++import { apiClient, expiresIn, expiresSoon, extendedTtl, type Sandbox } from "@/api";
++import { EXTEND_SECONDS } from "./lifetimes";
++import { useSandboxAction } from "./useSandboxAction";
++
++/** The clock, for text that counts down while nothing else on the page changes. */
++function useNow(everyMs: number): Date {
++  const [now, setNow] = useState(() => new Date());
++  useEffect(() => {
++    const timer = window.setInterval(() => setNow(new Date()), everyMs);
++    return () => window.clearInterval(timer);
++  }, [everyMs]);
++  return now;
++}
++
++/** How long the desktop has left: a quiet line, and in the last minutes a warning with a way out. */
++export function DesktopExpiry({ sandbox }: { sandbox: Sandbox }) {
++  const theme = useTheme();
++  const now = useNow(15_000);
++  const { run, isRunning, error } = useSandboxAction();
++  const left = expiresIn(sandbox.expiresAt, now);
++  if (!left) return null;
++
++  if (!expiresSoon(sandbox.expiresAt, now)) {
++    return (
++      <Typography.Text css={{ color: theme.color.textMuted, fontSize: 12 }} data-testid="desktop-expires">
++        {left === "Expired" ? "Expired" : `Expires ${left}`}
++      </Typography.Text>
++    );
++  }
++  return (
++    <Alert
++      type="warning"
++      showIcon
++      data-testid="desktop-expires-soon"
++      title={`This desktop is deleted ${left}, with everything on it`}
++      description={error ? `Could not extend it: ${error}` : undefined}
++      action={
++        <Button
++          size="small"
++          loading={isRunning}
++          data-testid="desktop-extend"
++          onClick={() =>
++            void run(() =>
++              apiClient.sandboxes.update(sandbox.id, {
++                ttlSeconds: extendedTtl(sandbox.expiresAt, EXTEND_SECONDS, new Date()),
++              }),
++            )
++          }
++        >
++          Extend by 1 hour
++        </Button>
++      }
++    />
++  );
++}
+diff --git a/ui/src/pages/desktops/DesktopPage.test.tsx b/ui/src/pages/desktops/DesktopPage.test.tsx
+new file mode 100644
+index 00000000..9f2dfd3c
+--- /dev/null
++++ b/ui/src/pages/desktops/DesktopPage.test.tsx
+@@ -0,0 +1,117 @@
++import { ThemeProvider } from "@emotion/react";
++import { fireEvent, render, screen, waitFor } from "@testing-library/react";
++import { ConfigProvider } from "antd";
++import { createMemoryRouter, RouterProvider } from "react-router-dom";
++import { SWRConfig } from "swr";
++import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
++import { apiClient, type Sandbox } from "@/api";
++import { ApiError } from "@/api/ApiError";
++import { setApiTransport } from "@/api/transport";
++import { mockTransport } from "@/mocks/transport";
++import { DesktopRedirect } from "@/router/DesktopRedirect";
++import { paths } from "@/router/routes";
++import { themeFor } from "@/theme/theme";
++import { DesktopPage } from "./DesktopPage";
++
++vi.mock("@/components/sandbox-desktop/DesktopSession", () => ({
++  DesktopSession: ({ initialMode, onModeChange }: { initialMode: string; onModeChange: (mode: string) => void }) => (
++    <button data-testid="session" data-mode={initialMode} onClick={() => onModeChange("watching")} />
++  ),
++}));
++vi.mock("@/api", async (original) => ({ ...(await original<object>()), isMockMode: false }));
++
++beforeAll(() => setApiTransport(mockTransport));
++afterAll(() => setApiTransport(undefined));
++beforeEach(() => window.history.replaceState({}, "", "/?mock=ok"));
++afterEach(() => vi.restoreAllMocks());
++
++const ID = "3d5f8a12-7c44-4e0b-9b1a-6f2e0c8d4a01";
++const inMinutes = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
++const sandbox = (changes: Partial<Sandbox> = {}): Sandbox => ({
++  id: ID,
++  name: "Browser scratch",
++  creator: "me",
++  template: "kagent/desktop-sandbox",
++  state: "ready",
++  operation: "unspecified",
++  createdAt: inMinutes(-5),
++  expiresAt: inMinutes(55),
++  agentAccess: { restricted: false, agents: [] },
++  ...changes,
++});
++
++function open(at = `/desktops/${ID}`) {
++  const router = createMemoryRouter(
++    [
++      { path: paths.desktops, element: <div data-testid="list" /> },
++      { path: paths.desktop, element: <DesktopPage /> },
++      { path: paths.sandboxesLegacy, element: <DesktopRedirect /> },
++      { path: paths.sandboxLegacy, element: <DesktopRedirect /> },
++    ],
++    { initialEntries: [at] },
++  );
++  render(
++    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
++      <ConfigProvider theme={{ token: { motion: false } }}>
++        <ThemeProvider theme={themeFor("dark")}>
++          <RouterProvider router={router} />
++        </ThemeProvider>
++      </ConfigProvider>
++    </SWRConfig>,
++  );
++  return router;
++}
++
++describe("DesktopPage", () => {
++  it("offers to resume a suspended desktop, then opens it with the same person driving as before", async () => {
++    let current = sandbox();
++    const get = vi.spyOn(apiClient.sandboxes, "get").mockImplementation(async () => current);
++    const resume = vi.spyOn(apiClient.sandboxes, "resume").mockImplementation(async () => (current = sandbox()));
++    open();
++    const session = await screen.findByTestId("session");
++    expect(session).toHaveAttribute("data-mode", "driving");
++    fireEvent.click(session);
++
++    current = sandbox({ state: "suspended" });
++    // The page's own poll finds out.
++    fireEvent.click(await screen.findByTestId("desktop-resume", {}, { timeout: 7000 }));
++    expect(resume).toHaveBeenCalledWith(ID);
++    expect(await screen.findByTestId("session")).toHaveAttribute("data-mode", "watching");
++    expect(get.mock.calls.length).toBeGreaterThan(1);
++  }, 12_000);
++
++  it("keeps the desktop on screen when one poll fails, and takes it away when it is gone", async () => {
++    const get = vi.spyOn(apiClient.sandboxes, "get").mockResolvedValue(sandbox());
++    open();
++    await screen.findByTestId("session");
++    get.mockRejectedValueOnce(new ApiError("unreachable", { kind: "network", url: "GetSandbox" }));
++    await waitFor(() => expect(get).toHaveBeenCalledTimes(2), { timeout: 7000 });
++    expect(screen.getByTestId("session")).toBeInTheDocument();
++    get.mockRejectedValue(new ApiError("gone", { kind: "http", url: "GetSandbox", code: "NotFound", status: 404 }));
++    expect(await screen.findByTestId("sandbox-desktop-read-error", {}, { timeout: 12_000 })).toBeInTheDocument();
++  }, 22_000);
++
++  it("warns in the last minutes and extends by an hour on top of what is left", async () => {
++    vi.spyOn(apiClient.sandboxes, "get").mockResolvedValue(sandbox({ expiresAt: inMinutes(5) }));
++    const update = vi.spyOn(apiClient.sandboxes, "update").mockResolvedValue(sandbox());
++    open();
++    expect(await screen.findByTestId("desktop-expires-soon")).toHaveTextContent("deleted in 5 minutes");
++    fireEvent.click(screen.getByTestId("desktop-extend"));
++    const asked = update.mock.calls[0][1].ttlSeconds ?? 0;
++    expect(Math.abs(asked - 65 * 60)).toBeLessThan(5);
++  });
++
++  it("only says when it expires while there is plenty of time", async () => {
++    vi.spyOn(apiClient.sandboxes, "get").mockResolvedValue(sandbox());
++    open();
++    expect(await screen.findByTestId("desktop-expires")).toHaveTextContent("Expires in 55 minutes");
++    expect(screen.queryByTestId("desktop-expires-soon")).not.toBeInTheDocument();
++  });
++
++  it("keeps addresses from when the pages were called Sandboxes working", async () => {
++    vi.spyOn(apiClient.sandboxes, "get").mockResolvedValue(sandbox());
++    expect(open("/sandboxes?mock=ok").state.location).toMatchObject({ pathname: "/desktops", search: "?mock=ok" });
++    const one = open(`/sandboxes/${ID}`);
++    await waitFor(() => expect(one.state.location.pathname).toBe(`/desktops/${ID}`));
++  });
++});
 diff --git a/ui/src/pages/desktops/DesktopPage.tsx b/ui/src/pages/desktops/DesktopPage.tsx
 new file mode 100644
-index 00000000..4aa806e3
+index 00000000..3d9ccbf6
 --- /dev/null
 +++ b/ui/src/pages/desktops/DesktopPage.tsx
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,172 @@
++import { useState } from "react";
 +import { Alert, Button, Space, Spin } from "antd";
-+import { ArrowLeft } from "lucide-react";
++import { ArrowLeft, Settings } from "lucide-react";
 +import { Link, useParams } from "react-router-dom";
 +import { PageFrame } from "@/components/Structure/PageFrame";
 +import { ReadError } from "@/components/common/ReadError";
 +import { DesktopSession } from "@/components/sandbox-desktop/DesktopSession";
++import type { DesktopMode } from "@/components/sandbox-desktop/desktopControl";
 +import { stateAppearance } from "@/components/agent-instances/instanceLabels";
 +import { paths } from "@/router/routes";
 +import {
 +  DESKTOP_ANNOTATION,
++  apiClient,
 +  canOpenDesktop,
 +  isMockMode,
 +  sandboxLabel,
@@ -3323,6 +3935,9 @@ index 00000000..4aa806e3
 +  type Sandbox,
 +  type SandboxTemplate,
 +} from "@/api";
++import { DesktopExpiry } from "./DesktopExpiry";
++import { DesktopSettingsDialog } from "./DesktopSettingsDialog";
++import { useSandboxAction } from "./useSandboxAction";
 +
 +/**
 + * Why this sandbox has no desktop to open, or undefined when it has one.
@@ -3332,17 +3947,57 @@ index 00000000..4aa806e3
 + */
 +function unavailableReason(sandbox: Sandbox, templates: readonly SandboxTemplate[]): string | undefined {
 +  if (canOpenDesktop(sandbox, templates)) return undefined;
++  if (sandbox.state === "deleting" || sandbox.state === "deleted") {
++    return "This desktop was deleted, or its time ran out.";
++  }
 +  if (sandbox.state !== "ready") {
 +    return `This desktop is not running (${stateAppearance(sandbox.state).label.toLowerCase()}). It can only be opened once it is ready.`;
 +  }
 +  return `This sandbox's template${sandbox.template ? `, ${sandbox.template},` : ""} is not marked as having a desktop (annotation ${DESKTOP_ANNOTATION}: "true"), so there is none to open.`;
 +}
 +
-+/** One sandbox's desktop, in the browser. */
++/** A suspended desktop: say so, and offer the one thing that helps. */
++function SuspendedDesktop({ sandbox }: { sandbox: Sandbox }) {
++  const { run, isRunning, error } = useSandboxAction();
++  return (
++    <Alert
++      type={error ? "error" : "info"}
++      showIcon
++      title="This desktop is suspended"
++      description={
++        error
++          ? `Could not resume it: ${error}`
++          : "Saved files are kept. Programs that were open are not; the desktop starts fresh when you resume it."
++      }
++      data-testid="sandbox-desktop-suspended"
++      action={
++        <Button
++          type="primary"
++          size="small"
++          loading={isRunning}
++          data-testid="desktop-resume"
++          onClick={() => void run(() => apiClient.sandboxes.resume(sandbox.id))}
++        >
++          Resume
++        </Button>
++      }
++    />
++  );
++}
++
++/**
++ * One sandbox's desktop, in the browser.
++ *
++ * The sandbox is polled, so the page follows it: suspended elsewhere, it says so; resumed,
++ * the session mounts again and connects, with whoever was driving still driving.
++ */
 +export function DesktopPage() {
 +  const { id } = useParams();
 +  const sandbox = useSandbox(id);
 +  const templates = useSandboxTemplates();
++  // Driving to begin with: somebody who opened this page came to use the desktop.
++  const [mode, setMode] = useState<DesktopMode>("driving");
++  const [isEditing, setEditing] = useState(false);
 +
 +  const back = (
 +    <Link to={paths.desktops}>
@@ -3352,17 +4007,25 @@ index 00000000..4aa806e3
 +    </Link>
 +  );
 +
-+  const error = sandbox.error ?? templates.error;
++  // A poll that fails once must not take a working desktop off the screen. Only being
++  // told it does not exist, or never having read it, does that.
++  const readError = sandbox.data && sandbox.error?.code !== "NotFound" ? undefined : sandbox.error;
++  const templatesError = templates.data ? undefined : templates.error;
++  const error = readError ?? templatesError;
 +  const title = sandbox.data ? `Desktop · ${sandboxLabel(sandbox.data)}` : "Desktop";
 +
++  /** The sandbox, when it is one that can still be changed. */
++  const live =
++    !error && sandbox.data && sandbox.data.state !== "deleting" && sandbox.data.state !== "deleted" ? sandbox.data : undefined;
++
 +  let body: React.ReactNode;
-+  if (sandbox.error) {
-+    body = <ReadError resource="this desktop" error={sandbox.error} testId="sandbox-desktop-read-error" onRetry={sandbox.refresh} />;
-+  } else if (templates.error) {
++  if (readError) {
++    body = <ReadError resource="this desktop" error={readError} testId="sandbox-desktop-read-error" onRetry={sandbox.refresh} />;
++  } else if (templatesError) {
 +    body = (
 +      <ReadError
 +        resource="sandbox templates"
-+        error={templates.error}
++        error={templatesError}
 +        title="Could not tell whether this sandbox has a desktop"
 +        testId="sandbox-desktop-read-error"
 +        onRetry={templates.refresh}
@@ -3386,14 +4049,15 @@ index 00000000..4aa806e3
 +        data-testid="sandbox-desktop-mock"
 +      />
 +    );
++  } else if (sandbox.data.state === "suspended") {
++    body = <SuspendedDesktop sandbox={sandbox.data} />;
 +  } else {
 +    const reason = unavailableReason(sandbox.data, templates.data);
 +    body = reason ? (
 +      <Alert type="warning" showIcon title="No desktop for this sandbox" description={reason} data-testid="sandbox-desktop-unavailable" />
 +    ) : (
 +      // Keyed by sandbox, so following a link to another one starts from scratch.
-+      // Driving from the start: somebody who opened this page came to use the desktop.
-+      <DesktopSession key={sandbox.data.id} sandboxId={sandbox.data.id} initialMode="driving" />
++      <DesktopSession key={sandbox.data.id} sandboxId={sandbox.data.id} initialMode={mode} onModeChange={setMode} />
 +    );
 +  }
 +
@@ -3401,20 +4065,129 @@ index 00000000..4aa806e3
 +    <PageFrame
 +      title={title}
 +      description={error ? undefined : "Shared with your agents. The screen is scaled to fit this window."}
-+      actions={<Space size={8}>{back}</Space>}
++      actions={
++        <Space size={8}>
++          {live ? (
++            <Button icon={<Settings size={14} aria-hidden />} onClick={() => setEditing(true)} data-testid="desktop-settings">
++              Settings
++            </Button>
++          ) : null}
++          {back}
++        </Space>
++      }
 +    >
++      {live ? (
++        <div css={{ marginBottom: 8 }}>
++          <DesktopExpiry sandbox={live} />
++        </div>
++      ) : null}
 +      {body}
++      {isEditing && live ? <DesktopSettingsDialog sandbox={live} onClose={() => setEditing(false)} /> : null}
 +    </PageFrame>
++  );
++}
+diff --git a/ui/src/pages/desktops/DesktopSettingsDialog.tsx b/ui/src/pages/desktops/DesktopSettingsDialog.tsx
+new file mode 100644
+index 00000000..94ce961e
+--- /dev/null
++++ b/ui/src/pages/desktops/DesktopSettingsDialog.tsx
+@@ -0,0 +1,88 @@
++import { useState } from "react";
++import { Modal, Select } from "antd";
++import { SubmitError } from "@/components/common/SubmitError";
++import { FormField } from "@/components/form/FormField";
++import { toastSuccess } from "@/components/form/saveToast";
++import { useSubmitValidation } from "@/components/form/useSubmitValidation";
++import { apiClient, expiresIn, sandboxLabel, useInvalidateSandboxes, type Sandbox } from "@/api";
++import { AgentAccessFields } from "./AgentAccessFields";
++import { accessProblems, choiceFrom, toAgentAccess } from "./agentAccessChoice";
++import { DESKTOP_LIFETIMES } from "./lifetimes";
++
++/** Stands for "leave the expiry alone". */
++const KEEP = 0;
++
++/**
++ * Changes a desktop that already exists: how long it has left, and which agents may use it.
++ *
++ * Only what was changed is sent, so saving a new lifetime cannot put back an access
++ * somebody changed in another tab since this opened.
++ */
++export function DesktopSettingsDialog({ sandbox, onClose }: { sandbox: Sandbox; onClose: () => void }) {
++  const invalidateSandboxes = useInvalidateSandboxes();
++  // Read once: the record behind the dialog is polled, and the form must not move under the reader.
++  const [initial] = useState(() => ({ access: choiceFrom(sandbox.agentAccess), left: expiresIn(sandbox.expiresAt, new Date()) }));
++  const [access, setAccess] = useState(initial.access);
++  const [ttlSeconds, setTtlSeconds] = useState(KEEP);
++  const [isSaving, setSaving] = useState(false);
++  const [failure, setFailure] = useState<unknown>();
++  const validation = useSubmitValidation<"agents">(accessProblems(access));
++
++  const accessChanged = JSON.stringify(toAgentAccess(access)) !== JSON.stringify(toAgentAccess(initial.access));
++  const isChanged = accessChanged || ttlSeconds !== KEEP;
++
++  async function save() {
++    if (isSaving || !isChanged || !validation.attempt()) return;
++    setSaving(true);
++    setFailure(undefined);
++    try {
++      const saved = await apiClient.sandboxes.update(sandbox.id, {
++        ttlSeconds: ttlSeconds === KEEP ? undefined : ttlSeconds,
++        agentAccess: accessChanged ? toAgentAccess(access) : undefined,
++      });
++      // A failed re-read after a successful save must not report the save as failed.
++      await invalidateSandboxes().catch(() => {});
++      onClose();
++      toastSuccess(`Saved. ${sandboxLabel(saved)} expires ${expiresIn(saved.expiresAt, new Date()) ?? "on its own"}.`);
++    } catch (cause: unknown) {
++      setFailure(cause);
++    } finally {
++      setSaving(false);
++    }
++  }
++
++  return (
++    <Modal
++      open
++      title={`Settings · ${sandboxLabel(sandbox)}`}
++      okText="Save"
++      okButtonProps={{ loading: isSaving, disabled: !isChanged, "data-testid": "desktop-settings-save" }}
++      cancelText="Cancel"
++      onOk={() => void save()}
++      onCancel={onClose}
++      destroyOnHidden
++    >
++      <FormField
++        label="Expires"
++        required={false}
++        extra="Counted from now. Your operator sets the longest a desktop may live in total, so you may get less."
++      >
++        <Select
++          id="desktop-expiry-field"
++          data-testid="desktop-expiry"
++          css={{ width: "100%" }}
++          value={ttlSeconds}
++          options={[
++            { value: KEEP, label: `No change${initial.left ? ` (${initial.left})` : ""}` },
++            ...DESKTOP_LIFETIMES.map(({ value, label }) => ({ value, label: `In ${label}` })),
++          ]}
++          onChange={(value: number) => setTtlSeconds(value)}
++        />
++      </FormField>
++      <AgentAccessFields value={access} onChange={setAccess} agentsField={validation.field("agents")} />
++      {failure !== undefined ? (
++        <SubmitError error={failure} what="desktop" onRetry={() => void save()} data-testid="desktop-settings-error" />
++      ) : null}
++    </Modal>
 +  );
 +}
 diff --git a/ui/src/pages/desktops/DesktopsPage.test.tsx b/ui/src/pages/desktops/DesktopsPage.test.tsx
 new file mode 100644
-index 00000000..0964f7ae
+index 00000000..f41ed3ac
 --- /dev/null
 +++ b/ui/src/pages/desktops/DesktopsPage.test.tsx
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,85 @@
 +import { ThemeProvider } from "@emotion/react";
-+import { render, screen } from "@testing-library/react";
++import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 +import { ConfigProvider } from "antd";
 +import { MemoryRouter } from "react-router-dom";
 +import { SWRConfig } from "swr";
@@ -3432,6 +4205,7 @@ index 00000000..0964f7ae
 +
 +const READY = "3d5f8a12-7c44-4e0b-9b1a-6f2e0c8d4a01";
 +const STARTING = "c47a9d50-2e3f-4b61-a7c8-9d0e1f2a3b03";
++const SUSPENDED = "5b7d9e13-6f20-4c84-9a1b-2c3d4e5f6a06";
 +const NO_DESKTOP = "8e1b2c34-5d6f-4a70-8b9c-0d1e2f3a4b02";
 +
 +function open() {
@@ -3458,6 +4232,37 @@ index 00000000..0964f7ae
 +    expect(screen.queryByTestId(`desktop-name-${NO_DESKTOP}`)).not.toBeInTheDocument();
 +  });
 +
++  it("resumes a suspended desktop from its row", async () => {
++    const resume = vi.spyOn(apiClient.sandboxes, "resume");
++    open();
++    fireEvent.click(await screen.findByTestId(`desktop-resume-${SUSPENDED}`));
++    expect(resume).toHaveBeenCalledWith(SUSPENDED);
++    expect(await screen.findByTestId(`desktop-open-${SUSPENDED}`)).toBeInTheDocument();
++  });
++
++  it("changes only the lifetime when only the lifetime was changed", async () => {
++    const update = vi.spyOn(apiClient.sandboxes, "update");
++    open();
++    fireEvent.click(await screen.findByTestId(`desktop-settings-${READY}`));
++    const select = await screen.findByTestId("desktop-expiry");
++    expect(screen.getByTestId("desktop-settings-save")).toBeDisabled();
++    fireEvent.mouseDown(select.querySelector(".ant-select-selector, .ant-select-content") ?? select);
++    fireEvent.click((await screen.findAllByText("In 8 hours")).at(-1)!);
++    fireEvent.click(screen.getByTestId("desktop-settings-save"));
++    await waitFor(() => expect(update).toHaveBeenCalledWith(READY, { ttlSeconds: 8 * 3600, agentAccess: undefined }));
++  });
++
++  it("changes only the access when only the access was changed", async () => {
++    const update = vi.spyOn(apiClient.sandboxes, "update");
++    open();
++    fireEvent.click(await screen.findByTestId(`desktop-settings-${READY}`));
++    fireEvent.click(await screen.findByTestId("desktop-access-all"));
++    fireEvent.click(screen.getByTestId("desktop-settings-save"));
++    await waitFor(() =>
++      expect(update).toHaveBeenCalledWith(READY, { ttlSeconds: undefined, agentAccess: { restricted: false, agents: [] } }),
++    );
++  });
++
 +  it("keeps every sandbox listed, and says why, when the templates cannot be read", async () => {
 +    vi.spyOn(apiClient.egressPolicies, "sandboxTemplates").mockRejectedValue(new Error("forbidden"));
 +    open();
@@ -3468,14 +4273,14 @@ index 00000000..0964f7ae
 +});
 diff --git a/ui/src/pages/desktops/DesktopsPage.tsx b/ui/src/pages/desktops/DesktopsPage.tsx
 new file mode 100644
-index 00000000..b36ec8e4
+index 00000000..fb2b0bc6
 --- /dev/null
 +++ b/ui/src/pages/desktops/DesktopsPage.tsx
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,257 @@
 +import { useMemo, useState } from "react";
 +import { Button, Space, Table, Tag, Tooltip, Typography } from "antd";
 +import type { ColumnsType } from "antd/es/table";
-+import { Monitor, Plus } from "lucide-react";
++import { Monitor, Play, Plus, Settings } from "lucide-react";
 +import { useTheme } from "@emotion/react";
 +import { Link } from "react-router-dom";
 +import { PageFrame } from "@/components/Structure/PageFrame";
@@ -3498,7 +4303,9 @@ index 00000000..b36ec8e4
 +  useSandboxes,
 +  type Sandbox,
 +} from "@/api";
++import { DesktopSettingsDialog } from "./DesktopSettingsDialog";
 +import { NewDesktopDialog } from "./NewDesktopDialog";
++import { useSandboxAction } from "./useSandboxAction";
 +
 +const { Text } = Typography;
 +
@@ -3507,6 +4314,24 @@ index 00000000..b36ec8e4
 +  return (
 +    (sandbox.operation === "create" && sandbox.state === "creating") ||
 +    (sandbox.operation === "delete" && sandbox.state === "deleting")
++  );
++}
++
++/** Starts a suspended desktop again, from its row. */
++function ResumeButton({ sandbox }: { sandbox: Sandbox }) {
++  const { run, isRunning, error } = useSandboxAction();
++  return (
++    <Tooltip title={error ? `Could not resume it: ${error}` : undefined}>
++      <Button
++        icon={<Play size={14} aria-hidden />}
++        loading={isRunning}
++        danger={error !== undefined}
++        onClick={() => void run(() => apiClient.sandboxes.resume(sandbox.id))}
++        data-testid={`desktop-resume-${sandbox.id}`}
++      >
++        Resume
++      </Button>
++    </Tooltip>
 +  );
 +}
 +
@@ -3531,6 +4356,7 @@ index 00000000..b36ec8e4
 +  const templates = useSandboxTemplates();
 +  const invalidateSandboxes = useInvalidateSandboxes();
 +  const [isCreating, setCreating] = useState(false);
++  const [editing, setEditing] = useState<Sandbox>();
 +
 +  const { data, error } = sandboxes;
 +  const isLoading = sandboxes.isLoading || templates.isLoading;
@@ -3625,6 +4451,18 @@ index 00000000..b36ec8e4
 +                </Button>
 +              </Link>
 +            ) : null}
++            {row.state === "suspended" ? <ResumeButton sandbox={row} /> : null}
++            {row.state === "ready" || row.state === "suspended" ? (
++              <Tooltip title="Settings">
++                <Button
++                  type="text"
++                  icon={<Settings size={14} aria-hidden />}
++                  aria-label={`Settings for ${sandboxLabel(row)}`}
++                  onClick={() => setEditing(row)}
++                  data-testid={`desktop-settings-${row.id}`}
++                />
++              </Tooltip>
++            ) : null}
 +            <DeleteResourceButton
 +              kind="desktop"
 +              name={sandboxLabel(row)}
@@ -3692,15 +4530,16 @@ index 00000000..b36ec8e4
 +      </Space>
 +
 +      {isCreating ? <NewDesktopDialog onClose={() => setCreating(false)} /> : null}
++      {editing ? <DesktopSettingsDialog sandbox={editing} onClose={() => setEditing(undefined)} /> : null}
 +    </PageFrame>
 +  );
 +}
 diff --git a/ui/src/pages/desktops/NewDesktopDialog.test.tsx b/ui/src/pages/desktops/NewDesktopDialog.test.tsx
 new file mode 100644
-index 00000000..986ff1a1
+index 00000000..60dfa806
 --- /dev/null
 +++ b/ui/src/pages/desktops/NewDesktopDialog.test.tsx
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,146 @@
 +import { ThemeProvider } from "@emotion/react";
 +import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 +import { ConfigProvider } from "antd";
@@ -3832,20 +4671,29 @@ index 00000000..986ff1a1
 +    expect(ids[2]).not.toBe(ids[0]);
 +  });
 +
-+  it("says the choice is permanent", () => {
++  it("sends no lifetime by default, and the chosen one otherwise, as a new request", async () => {
++    create.mockRejectedValue(new Error("deadline exceeded"));
 +    open();
-+    expect(screen.getByText("This cannot be changed after the desktop is created.")).toBeInTheDocument();
++    await choose("desktop-template-select", "kagent/desktop-sandbox");
++    submit();
++    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
++    expect(lastInput().ttlSeconds).toBeUndefined();
++    const first = lastInput().requestId;
++    await choose("desktop-lifetime", "8 hours");
++    submit();
++    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
++    expect(lastInput().ttlSeconds).toBe(8 * 3600);
++    expect(lastInput().requestId).not.toBe(first);
 +  });
 +});
 diff --git a/ui/src/pages/desktops/NewDesktopDialog.tsx b/ui/src/pages/desktops/NewDesktopDialog.tsx
 new file mode 100644
-index 00000000..35ff43dc
+index 00000000..d1251e61
 --- /dev/null
 +++ b/ui/src/pages/desktops/NewDesktopDialog.tsx
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,182 @@
 +import { useMemo, useRef, useState } from "react";
-+import { Input, Modal, Radio, Select, Tag, Typography } from "antd";
-+import { useTheme } from "@emotion/react";
++import { Input, Modal, Select, Tag } from "antd";
 +import { SubmitError } from "@/components/common/SubmitError";
 +import { ReadError } from "@/components/common/ReadError";
 +import { FormField } from "@/components/form/FormField";
@@ -3857,20 +4705,19 @@ index 00000000..35ff43dc
 +  isSandboxTemplateReady,
 +  parseRef,
 +  sandboxLabel,
-+  useAgentsAcrossNamespaces,
 +  useInvalidateSandboxes,
 +  useSandboxTemplates,
-+  type SandboxAgentAccess,
 +} from "@/api";
 +import { randomId } from "@/api/randomId";
-+
-+const { Text } = Typography;
++import { AgentAccessFields } from "./AgentAccessFields";
++import { SHARED_ACCESS, accessProblems, toAgentAccess, type AgentAccessChoice } from "./agentAccessChoice";
++import { DESKTOP_LIFETIMES } from "./lifetimes";
 +
 +/** `CreateSandboxRequest.name` is capped at 200 by the proto's own validation. */
 +const MAX_SANDBOX_NAME_LENGTH = 200;
 +
-+/** `SandboxAgentAccess.agents` is capped at 32 by the proto's own validation. */
-+const MAX_ACCESS_AGENTS = 32;
++/** Stands for "say nothing", which leaves the lifetime to the operator. */
++const DEFAULT_LIFETIME = 0;
 +
 +/**
 + * Creates a desktop: a sandbox from a prepared template that has one.
@@ -3884,30 +4731,15 @@ index 00000000..35ff43dc
 + * same id and the same input answers with the sandbox the first attempt made, and
 + * the same id with different input is refused. So the id is kept for as long as
 + * what is being asked for stays the same — "Try again" after a timeout cannot make a
-+ * second sandbox — and replaced the moment the template, the name or the agent access
-+ * changes.
-+ *
-+ * ## Agent access
-+ *
-+ * Chosen here and nowhere else: the API has no update for it, so the dialog says so
-+ * rather than letting the choice look like a setting that can be revisited. "Only
-+ * chosen agents" with nobody chosen is a real answer — a sandbox no agent can use —
-+ * and is sent as such, not folded back into the default.
++ * second sandbox — and replaced the moment any of it changes.
 + */
 +export function NewDesktopDialog({ onClose }: { onClose: () => void }) {
 +  // Every namespace the caller may read: a sandbox is not namespaced, only its template is.
 +  const templates = useSandboxTemplates();
 +  const invalidateSandboxes = useInvalidateSandboxes();
 +
-+  const theme = useTheme();
-+  // Every namespace the caller may read, as the Agents page lists them.
-+  const agents = useAgentsAcrossNamespaces(null);
-+  const [restricted, setRestricted] = useState(false);
-+  const [agentRefs, setAgentRefs] = useState<string[]>([]);
-+  const agentOptions = useMemo(
-+    () => (agents.data ?? []).map((agent) => ({ value: agent.ref, label: agent.ref })),
-+    [agents.data],
-+  );
++  const [access, setAccess] = useState<AgentAccessChoice>(SHARED_ACCESS);
++  const [ttlSeconds, setTtlSeconds] = useState<number>();
 +
 +  const [chosenRef, setChosenRef] = useState<string>();
 +  const [name, setName] = useState("");
@@ -3938,20 +4770,15 @@ index 00000000..35ff43dc
 +
 +  const validation = useSubmitValidation<"template" | "agents">([
 +    ...(templateRef ? [] : [{ field: "template" as const, message: "Choose a desktop template." }]),
-+    ...(restricted && agentRefs.length > MAX_ACCESS_AGENTS
-+      ? [{ field: "agents" as const, message: `Choose at most ${MAX_ACCESS_AGENTS} agents.` }]
-+      : []),
++    ...accessProblems(access),
 +  ]);
 +
 +  async function create() {
 +    if (isCreating || !validation.attempt() || !templateRef) return;
 +    const trimmed = name.trim();
-+    // Left out entirely when shared, which is what an absent access means. Sorted, so
-+    // the same agents picked in another order are the same request.
-+    const agentAccess: SandboxAgentAccess | undefined = restricted
-+      ? { restricted: true, agents: [...agentRefs].sort().map(parseRef) }
-+      : undefined;
-+    const input = JSON.stringify([templateRef, trimmed, agentAccess ?? null]);
++    // Left out entirely when shared, which is what an absent access means.
++    const agentAccess = access.restricted ? toAgentAccess(access) : undefined;
++    const input = JSON.stringify([templateRef, trimmed, agentAccess ?? null, ttlSeconds ?? null]);
 +    if (request.current?.input !== input) request.current = { input, id: randomId() };
 +
 +    setCreating(true);
@@ -3962,6 +4789,7 @@ index 00000000..35ff43dc
 +        requestId: request.current.id,
 +        name: trimmed || undefined,
 +        agentAccess,
++        ttlSeconds,
 +      });
 +      // Swallowed for the reason `useDeleteConfirm` gives: a failed re-read after a
 +      // successful create must not report the create as failed.
@@ -4024,78 +4852,17 @@ index 00000000..35ff43dc
 +          onPressEnter={() => void create()}
 +        />
 +      </FormField>
-+      <FormField
-+        label="Agent access"
-+        required
-+        htmlFor="desktop-access-field"
-+        extra="This cannot be changed after the desktop is created."
-+      >
-+        <Radio.Group
-+          id="desktop-access-field"
-+          aria-label="Agent access"
-+          data-testid="desktop-access"
-+          value={restricted ? "chosen" : "all"}
-+          onChange={(event) => setRestricted(event.target.value === "chosen")}
-+          css={{ display: "flex", flexDirection: "column", gap: theme.space(2) }}
-+          options={[
-+            {
-+              value: "all",
-+              label: (
-+                <span data-testid="desktop-access-all">
-+                  All my agents
-+                  <Text css={{ display: "block", color: theme.color.textMuted, fontSize: 12 }}>
-+                    Any agent you talk to can use this desktop.
-+                  </Text>
-+                </span>
-+              ),
-+            },
-+            {
-+              value: "chosen",
-+              label: (
-+                <span data-testid="desktop-access-chosen">
-+                  Only chosen agents
-+                  <Text css={{ display: "block", color: theme.color.textMuted, fontSize: 12 }}>
-+                    Only these agents can see or use it. You can always use it yourself. Leave
-+                    empty to keep it to yourself.
-+                  </Text>
-+                </span>
-+              ),
-+            },
-+          ]}
++      <FormField label="Lifetime" required={false} extra="The desktop is deleted when its time is up. You can extend it later.">
++        <Select
++          id="desktop-lifetime-field"
++          data-testid="desktop-lifetime"
++          css={{ width: "100%" }}
++          value={ttlSeconds ?? DEFAULT_LIFETIME}
++          options={[{ value: DEFAULT_LIFETIME, label: "Default" }, ...DESKTOP_LIFETIMES]}
++          onChange={(value: number) => setTtlSeconds(value === DEFAULT_LIFETIME ? undefined : value)}
 +        />
 +      </FormField>
-+      {restricted ? (
-+        <FormField label="Agents" required={false} {...validation.field("agents")}>
-+          <Select
-+            id="desktop-access-agents-field"
-+            data-testid="desktop-access-agents"
-+            mode="multiple"
-+            css={{ width: "100%" }}
-+            showSearch
-+            optionFilterProp="value"
-+            placeholder={
-+              agents.error
-+                ? "Could not load your agents"
-+                : agents.isEmpty
-+                  ? "You have no agents"
-+                  : "No agents: only you can use it"
-+            }
-+            loading={agents.isLoading}
-+            value={agentRefs}
-+            options={agentOptions}
-+            onChange={(value: string[]) => setAgentRefs(value)}
-+          />
-+        </FormField>
-+      ) : null}
-+      {restricted && agents.error ? (
-+        <ReadError
-+          resource="agents"
-+          error={agents.error}
-+          type="warning"
-+          testId="desktop-access-agents-error"
-+          onRetry={agents.refresh}
-+        />
-+      ) : null}
++      <AgentAccessFields value={access} onChange={setAccess} agentsField={validation.field("agents")} />
 +      {failure !== undefined ? (
 +        <SubmitError
 +          error={failure}
@@ -4107,39 +4874,142 @@ index 00000000..35ff43dc
 +    </Modal>
 +  );
 +}
+diff --git a/ui/src/pages/desktops/agentAccessChoice.ts b/ui/src/pages/desktops/agentAccessChoice.ts
+new file mode 100644
+index 00000000..54dac096
+--- /dev/null
++++ b/ui/src/pages/desktops/agentAccessChoice.ts
+@@ -0,0 +1,29 @@
++import { parseRef, type SandboxAgentAccess } from "@/api";
++
++/** `SandboxAgentAccess.agents` is capped at 32 by the proto's own validation. */
++const MAX_ACCESS_AGENTS = 32;
++
++/** The access as the form holds it: agents as refs, kept while "all" is selected. */
++export interface AgentAccessChoice {
++  restricted: boolean;
++  agentRefs: string[];
++}
++
++export const SHARED_ACCESS: AgentAccessChoice = { restricted: false, agentRefs: [] };
++
++export function choiceFrom(access: SandboxAgentAccess): AgentAccessChoice {
++  return { restricted: access.restricted, agentRefs: access.agents.map(({ namespace, name }) => `${namespace}/${name}`) };
++}
++
++/** Sorted, so the same agents picked in another order are the same access. */
++export function toAgentAccess(choice: AgentAccessChoice): SandboxAgentAccess {
++  return choice.restricted
++    ? { restricted: true, agents: [...choice.agentRefs].sort().map(parseRef) }
++    : { restricted: false, agents: [] };
++}
++
++export function accessProblems(choice: AgentAccessChoice): { field: "agents"; message: string }[] {
++  return choice.restricted && choice.agentRefs.length > MAX_ACCESS_AGENTS
++    ? [{ field: "agents", message: `Choose at most ${MAX_ACCESS_AGENTS} agents.` }]
++    : [];
++}
+diff --git a/ui/src/pages/desktops/lifetimes.ts b/ui/src/pages/desktops/lifetimes.ts
+new file mode 100644
+index 00000000..34bd0d2a
+--- /dev/null
++++ b/ui/src/pages/desktops/lifetimes.ts
+@@ -0,0 +1,12 @@
++const HOUR = 60 * 60;
++
++/** The lifetimes on offer, in seconds. The operator may allow less; the controller has the last word. */
++export const DESKTOP_LIFETIMES: { value: number; label: string }[] = [
++  { value: HOUR, label: "1 hour" },
++  { value: 4 * HOUR, label: "4 hours" },
++  { value: 8 * HOUR, label: "8 hours" },
++  { value: 24 * HOUR, label: "24 hours" },
++];
++
++/** What the one-click extension adds. */
++export const EXTEND_SECONDS = HOUR;
+diff --git a/ui/src/pages/desktops/useSandboxAction.ts b/ui/src/pages/desktops/useSandboxAction.ts
+new file mode 100644
+index 00000000..bc96405d
+--- /dev/null
++++ b/ui/src/pages/desktops/useSandboxAction.ts
+@@ -0,0 +1,23 @@
++import { useState } from "react";
++import { useInvalidateSandboxes } from "@/api";
++
++/** Runs one change to a sandbox, then re-reads it. Holds the failure until the next attempt. */
++export function useSandboxAction() {
++  const invalidateSandboxes = useInvalidateSandboxes();
++  const [isRunning, setRunning] = useState(false);
++  const [error, setError] = useState<string>();
++
++  const run = async (action: () => Promise<unknown>) => {
++    setRunning(true);
++    setError(undefined);
++    try {
++      await action();
++    } catch (cause: unknown) {
++      setError(cause instanceof Error ? cause.message : String(cause));
++    }
++    await invalidateSandboxes().catch(() => {});
++    setRunning(false);
++  };
++
++  return { run, isRunning, error };
++}
+diff --git a/ui/src/router/DesktopRedirect.tsx b/ui/src/router/DesktopRedirect.tsx
+new file mode 100644
+index 00000000..46cf2141
+--- /dev/null
++++ b/ui/src/router/DesktopRedirect.tsx
+@@ -0,0 +1,9 @@
++import { Navigate, useLocation, useParams } from "react-router-dom";
++import { buildPath, paths } from "./routes";
++
++/** `/sandboxes` and `/sandboxes/:id`, which the Desktops pages were first called. */
++export function DesktopRedirect() {
++  const { id } = useParams();
++  const { search, hash } = useLocation();
++  return <Navigate to={{ pathname: id ? buildPath(paths.desktop, { id }) : paths.desktops, search, hash }} replace />;
++}
 diff --git a/ui/src/router/router.tsx b/ui/src/router/router.tsx
-index ff0addc7..2399a8f1 100644
+index ff0addc7..39ebb919 100644
 --- a/ui/src/router/router.tsx
 +++ b/ui/src/router/router.tsx
-@@ -45,6 +45,8 @@ import { PromptNewPage } from "@/pages/PromptNewPage";
+@@ -45,6 +45,9 @@ import { PromptNewPage } from "@/pages/PromptNewPage";
  import { PromptDetailPage } from "@/pages/PromptDetailPage";
  import { PromptEditPage } from "@/pages/PromptEditPage";
  import { SubstratePage } from "@/pages/SubstratePage";
 +import { DesktopsPage } from "@/pages/desktops/DesktopsPage";
 +import { DesktopPage } from "@/pages/desktops/DesktopPage";
++import { DesktopRedirect } from "./DesktopRedirect";
  import { AppDetailPage } from "@/pages/AppDetailPage";
  import { SharedAgentPage } from "@/pages/SharedAgentPage";
  import { LoginPage } from "@/pages/LoginPage";
-@@ -112,6 +114,8 @@ const coreLayoutRoutes: (RouteObject & { key: string })[] = [
+@@ -112,6 +115,10 @@ const coreLayoutRoutes: (RouteObject & { key: string })[] = [
    { key: "scheduledRun", path: paths.scheduledRun, element: <ScheduledRunPage /> },
    { key: "scheduledRunEdit", path: paths.scheduledRunEdit, element: <ScheduledRunEditPage /> },
    { key: "substrate", path: paths.substrate, element: <SubstratePage /> },
 +  { key: "desktops", path: paths.desktops, element: <DesktopsPage /> },
 +  { key: "desktop", path: paths.desktop, element: <DesktopPage /> },
++  { key: "sandboxesLegacy", path: paths.sandboxesLegacy, element: <DesktopRedirect /> },
++  { key: "sandboxLegacy", path: paths.sandboxLegacy, element: <DesktopRedirect /> },
    { key: "appDetail", path: paths.appDetail, element: <AppDetailPage /> },
    { key: "sharedAgent", path: paths.sharedAgent, element: <SharedAgentPage /> },
  ];
 diff --git a/ui/src/router/routes.ts b/ui/src/router/routes.ts
-index 83bee70c..29b0ee0e 100644
+index 83bee70c..017c0e4f 100644
 --- a/ui/src/router/routes.ts
 +++ b/ui/src/router/routes.ts
-@@ -109,6 +109,10 @@ export const paths = {
+@@ -109,6 +109,13 @@ export const paths = {
  
    substrate: "/substrate",
  
 +  // A desktop is a sandbox whose template has one; `:id` is the sandbox id.
 +  desktops: "/desktops",
 +  desktop: "/desktops/:id",
++  // What the two above were first called. Redirects, so a saved address still opens.
++  sandboxesLegacy: "/sandboxes",
++  sandboxLegacy: "/sandboxes/:id",
 +
    appDetail: "/apps/:appName",
  

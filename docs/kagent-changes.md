@@ -57,14 +57,15 @@ origin; `404` not the caller's sandbox; `409` not ready, suspended or expired;
 
 | File | Change |
 | --- | --- |
-| `proto/kagent/api/v1/sandboxes.proto` (+ generated Go and TypeScript) | New `SandboxAgentAccess { restricted, agents }`; `agent_access` on `Sandbox` and `CreateSandboxRequest`. Additive. |
+| `proto/kagent/api/v1/sandboxes.proto` (+ generated Go and TypeScript) | New `SandboxAgentAccess { restricted, agents }`; `agent_access` on `Sandbox` and `CreateSandboxRequest`; `UpdateSandbox`, which moves the expiry or replaces the agent access. Additive. |
 | `core/internal/service/sandbox/service.go` | Every operation resolves a `caller`: an owner, and for a verified runtime caller the Agent it is. `authorized` and `List` refuse or hide sandboxes that do not admit that Agent. An agent creating a restricted sandbox is the only agent admitted. |
-| `core/internal/service/sandbox/guest.go` | A runtime caller's credential is not forwarded to the router. |
+| `core/internal/database/sandboxes.go` | `UpdateSandbox`, under the row lock. Refuses a sandbox that has expired or is being deleted, and cuts the lifetime to the operator's maximum since creation. Only the creator calling directly may use it; the service refuses agents. |
+| `core/internal/service/sandbox/guest.go` | A runtime caller's credential is not forwarded to the router. An agent's open call is authorized again every five seconds, and ended once it is no longer admitted. `DialDesktop` refuses agents. |
 | `core/internal/runtimeauth/authorizer.go` | Verified agent callers may use `Sandbox` and read `SandboxTemplate`, exactly as far as their Session's creator may. **This reverses an upstream test that denied agents sandbox access.** |
 | `core/internal/mcp/sandboxes.go` | `create_sandbox` takes `private`. |
-| `core/cli/internal/commands/sandbox/sandbox.go` | `--agent` (repeatable) and `--private` on `sandbox create`. |
+| `core/cli/internal/commands/sandbox/sandbox.go` | `--agent` (repeatable) and `--private` on `sandbox create`; `sandbox update` with those, `--all-agents` and `--ttl`. |
 | `core/pkg/app/app.go` | Wires the calling-Agent resolver into the sandbox service. |
-| UI | Agent access choice in the New desktop dialog, an "Agent access" column, and a marker in the chat panel's picker. |
+| UI | Agent access and lifetime in the New desktop dialog and a Settings dialog, a warning before expiry, Resume, automatic reconnection, an "Agent access" column, and a marker in the chat panel's picker. |
 | Tests | `access_test.go` for the admission rules; `authorizer_test.go` for agents following their owner's permission. |
 
 ### Test plan
@@ -72,7 +73,7 @@ origin; `404` not the caller's sandbox; `409` not ready, suspended or expired;
 - [x] `go test ./core/internal/sandboxdesktop/ ./core/internal/substrate/ ./core/internal/service/sandbox/ ./api/...`
 - [x] `go vet` on the changed packages
 - [x] `yarn typecheck`, `yarn lint` (0 errors), `yarn build`
-- [x] `yarn test` (1693 tests; needs `NODE_OPTIONS=--no-experimental-webstorage` on Node 26)
+- [x] `yarn test` (1706 tests; needs `NODE_OPTIONS=--no-experimental-webstorage` on Node 26)
 - [x] Manual, on Kind: raw WebSocket probe through nginx and direct; 426/403/404/409 cases; browser create → Open → type into xterm
 - [x] `make helm-test` (442 tests), `buf lint`, `buf breaking` against `v1.1.1`
 - [ ] `make -C go lint`, `make -C go e2e` (not run)

@@ -72,6 +72,9 @@ Create → **Open**.
 
 ```bash
 kagent sandbox create desktop --request-id my-desk --name my-desk --agent my-agent --ttl 8h
+
+# Later: live two more hours from now, and let every agent in
+kagent sandbox update <id> --ttl 2h --all-agents
 ```
 
 ### By asking the agent

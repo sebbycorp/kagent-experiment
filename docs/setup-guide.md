@@ -335,7 +335,8 @@ who is driving. Every line should say `ok`.
 ```
 
 The port-forwards reconnect on their own a few seconds after a rollout. An open
-desktop drops and needs Reconnect.
+desktop drops and reconnects by itself too; it gives up after about a minute,
+and Reconnect tries again.
 
 For UI-only work, `cd $KAGENT_REPO/ui && KAGENT_UI_DEV_CONTROLLER_URL=http://127.0.0.1:18083 yarn dev`
 proxies `/api` (including the WebSocket) to the port-forwarded controller.
@@ -347,7 +348,6 @@ proxies `/api` (including the WebSocket) to the port-forwarded controller.
 | SandboxTemplate never becomes Ready | `config.sandboxes.guestImage` is empty, or the image is not digest-pinned | `kubectl -n kagent get sandboxtemplate desktop -o yaml` and read the `Ready` condition |
 | Probe says `409` | Sandbox is suspended, still creating, or expired | `kagent sandbox get <id>`; resume or recreate |
 | Probe says `502`/`503` | Nothing is listening on 6080. Normal after a resume, which starts the sandbox without its desktop | Open the desktop in the UI, or run `start-desktop.sh` in the sandbox |
-| The page stays on Disconnected after a resume | An open page does not reconnect by itself | Click Reconnect |
 | Probe says `404` | Not your sandbox (different `--user-id`) | Use the creating identity |
 | `connection refused` on 18080/18083 right after a rollout | The port-forward is reconnecting to the new pod | Wait a few seconds; if it persists, restart `02-port-forward.sh` |
 | The browser shows "This site can't be reached" | The site is not in an `EgressPolicy` the template selects (the lab allows GitHub only) | Add the origin to `manifests/egresspolicy-github.yaml` or another policy |
